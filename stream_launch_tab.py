@@ -162,6 +162,7 @@ class StreamLaunchTab(QWidget):
 
         self._custom_checkboxes = []
         self._is_live = False
+        self._standby_grace_until = 0.0
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(12, 8, 12, 8)
@@ -599,8 +600,10 @@ class StreamLaunchTab(QWidget):
                         log_debug("LAUNCHPAD", "Watchdog detected SLOBS stream offline. Auto-resetting Go for Launch to Standby.")
                         self.reset_to_standby(stop_timers=True)
                     elif slobs_status == "live" and not self._is_live:
-                        log_debug("LAUNCHPAD", "Watchdog detected active SLOBS broadcast. Auto-updating Go for Launch to Active.")
-                        self._set_live_state(True)
+                        import time as _t
+                        if _t.time() >= getattr(self, "_standby_grace_until", 0.0):
+                            log_debug("LAUNCHPAD", "Watchdog detected active SLOBS broadcast. Auto-updating Go for Launch to Active.")
+                            self._set_live_state(True)
             else:
                 self.lbl_chk_slobs.setText("• 📡 Streamlabs Desktop: <b style='color: #ef4444;'>Disconnected / Not Running</b>")
                 self.lbl_chk_scene.setText("• 🎬 Active Broadcast Scene: <span style='color: #71717a;'>Waiting for SLOBS...</span>")
@@ -906,6 +909,8 @@ class StreamLaunchTab(QWidget):
 
     def reset_to_standby(self, stop_timers: bool = True):
         """Public method to return Launchpad to Standby mode, resetting button appearance and timers."""
+        import time as _t
+        self._standby_grace_until = _t.time() + 10.0
         self._set_live_state(False, stop_timers=stop_timers)
 
     def _on_slobs_streaming_status(self, status: str):
@@ -935,8 +940,8 @@ class StreamLaunchTab(QWidget):
 
             de.deorbit_started.connect(self._on_deorbit_started)
             de.deorbit_tick.connect(self._on_deorbit_tick)
-            de.deorbit_completed.connect(self._on_deorbit_finished)
-            de.deorbit_aborted.connect(self._on_deorbit_finished)
+            de.deorbit_completed.connect(self._on_deorbit_completed)
+            de.deorbit_aborted.connect(self._on_deorbit_aborted)
 
         self.combo_deorbit_scene.currentTextChanged.connect(self._sync_deorbit_settings)
         self.spin_deorbit_sec.valueChanged.connect(self._sync_deorbit_settings)
@@ -983,12 +988,14 @@ class StreamLaunchTab(QWidget):
         self.prog_deorbit.setValue(max(0, rem_sec))
         self.lbl_deorbit_countdown.setText(f"☄️ DE-ORBIT IN PROGRESS — {rem_sec}s remaining")
 
-    def _on_deorbit_finished(self):
+    def _on_deorbit_completed(self):
         self.banner_deorbit.setVisible(False)
         self.btn_deorbit.setEnabled(True)
-        de = getattr(self.overlay, "deorbit_engine", None) if self.overlay else None
-        if de and not de.is_active and de.remaining_seconds <= 0:
-            self.reset_to_standby(stop_timers=True)
+        self.reset_to_standby(stop_timers=True)
+
+    def _on_deorbit_aborted(self):
+        self.banner_deorbit.setVisible(False)
+        self.btn_deorbit.setEnabled(True)
 
     def _open_ifttt_rules_dialog(self):
         ifttt = getattr(self.overlay, "ifttt_engine", None) if self.overlay else None
