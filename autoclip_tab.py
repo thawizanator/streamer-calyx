@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (
     QColorDialog, QScrollArea, QMessageBox, QGridLayout, QSizePolicy,
     QTabWidget, QLineEdit, QListWidget, QListWidgetItem, QFileDialog,
     QTableWidget, QTableWidgetItem, QHeaderView,
-    QDialog, QRadioButton, QButtonGroup, QDialogButtonBox
+    QDialog, QRadioButton, QButtonGroup, QDialogButtonBox, QPlainTextEdit, QApplication
 )
 from PyQt6.QtGui import QPainter, QColor, QPen
 
@@ -403,6 +403,8 @@ class AutoClipTab(QWidget):
         self.sub_tabs.addTab(self._build_dsp_tab(), "🧬 Advanced DSP")
         self.sub_tabs.addTab(self._build_history_tab(), "📜 Trigger History")
         self.sub_tabs.addTab(self._build_vault_tab(), "🗄️ Clip Vault")
+        self.sub_tabs.addTab(self._build_logs_tab(), "📁 Log Files")
+        self.sub_tabs.currentChanged.connect(self._on_sub_tab_changed)
         lay.addWidget(self.sub_tabs)
 
         self.cards = [self.grp_meter, self.sub_tabs]
@@ -847,6 +849,228 @@ class AutoClipTab(QWidget):
         lay.addWidget(grp_exp)
 
         return w
+
+    def _build_logs_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(6, 8, 6, 6)
+        lay.setSpacing(8)
+
+        # Toolbar Row 1: Filter + Refresh + Open Folder
+        top_row = QHBoxLayout()
+        top_row.setSpacing(6)
+        self.combo_log_filter = QComboBox()
+        self.combo_log_filter.addItems(["All Session Logs", "Auto-Clip Logs", "Moments Logs"])
+        self.combo_log_filter.currentIndexChanged.connect(lambda _i: self._refresh_session_logs_list())
+        top_row.addWidget(self.combo_log_filter)
+
+        self.txt_log_search = QLineEdit()
+        self.txt_log_search.setPlaceholderText("🔍 Filter lines inside selected log...")
+        self.txt_log_search.textChanged.connect(lambda _t: self._load_selected_session_log())
+        top_row.addWidget(self.txt_log_search, 1)
+
+        btn_ref = QPushButton("🔄 Refresh")
+        btn_ref.setToolTip("Re-scan clip_logs and moments_logs folders.")
+        btn_ref.clicked.connect(self._refresh_session_logs_list)
+        top_row.addWidget(btn_ref)
+        lay.addLayout(top_row)
+
+        # File list
+        self.list_session_logs = QListWidget()
+        self.list_session_logs.setMaximumHeight(140)
+        self.list_session_logs.currentItemChanged.connect(lambda _cur, _prev: self._load_selected_session_log())
+        lay.addWidget(self.list_session_logs)
+
+        # Action Bar Row 2
+        act_row = QHBoxLayout()
+        act_row.setSpacing(6)
+        self.btn_log_open_raw = QPushButton("📄 Open Raw File")
+        self.btn_log_open_raw.setToolTip("Open the selected log file in your default text editor.")
+        self.btn_log_open_raw.clicked.connect(self._open_selected_raw_log)
+        act_row.addWidget(self.btn_log_open_raw)
+
+        self.btn_log_open_dir = QPushButton("📂 Open Folder")
+        self.btn_log_open_dir.setToolTip("Open the clip_logs folder in Windows Explorer.")
+        self.btn_log_open_dir.clicked.connect(self._open_logs_folder)
+        act_row.addWidget(self.btn_log_open_dir)
+
+        self.btn_log_copy = QPushButton("📋 Copy Text")
+        self.btn_log_copy.setToolTip("Copy the currently displayed log text to clipboard.")
+        self.btn_log_copy.clicked.connect(self._copy_selected_log_text)
+        act_row.addWidget(self.btn_log_copy)
+
+        self.btn_log_export = QPushButton("💾 Export...")
+        self.btn_log_export.setToolTip("Save a copy of the selected log file to another folder.")
+        self.btn_log_export.clicked.connect(self._export_selected_log_file)
+        act_row.addWidget(self.btn_log_export)
+
+        act_row.addStretch()
+
+        self.btn_log_delete = QPushButton("🗑️ Delete File")
+        self.btn_log_delete.setStyleSheet("QPushButton { color: #f87171; border: 1px solid #7f1d1d; padding: 4px 10px; border-radius: 4px; }")
+        self.btn_log_delete.setToolTip("Permanently delete the selected log file from disk.")
+        self.btn_log_delete.clicked.connect(self._delete_selected_session_log)
+        act_row.addWidget(self.btn_log_delete)
+        lay.addLayout(act_row)
+
+        # In-app viewer
+        self.txt_session_log_view = QPlainTextEdit()
+        self.txt_session_log_view.setReadOnly(True)
+        self.txt_session_log_view.setMinimumHeight(180)
+        self.txt_session_log_view.setPlaceholderText("Select a log file above to inspect its timestamps and markers...")
+        self.txt_session_log_view.setStyleSheet(
+            "QPlainTextEdit { font-family: 'Consolas', 'Courier New', monospace; font-size: 11px; "
+            "background-color: #121214; color: #efeff1; border: 1px solid #27272a; border-radius: 6px; padding: 6px; }"
+        )
+        lay.addWidget(self.txt_session_log_view, 1)
+
+        self._refresh_session_logs_list()
+        return w
+
+    def _on_sub_tab_changed(self, idx: int):
+        if hasattr(self, "sub_tabs") and self.sub_tabs.tabText(idx).endswith("Log Files"):
+            self._refresh_session_logs_list()
+
+    def _collect_session_log_files(self) -> list[tuple[str, str, float, int]]:
+        app_dir = getattr(self.engine, "app_dir", "") or os.path.join(
+            os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx"
+        )
+        filt = self.combo_log_filter.currentText() if hasattr(self, "combo_log_filter") else "All Session Logs"
+        candidates: list[tuple[str, str]] = []
+        if filt in ("All Session Logs", "Auto-Clip Logs"):
+            clip_dir = os.path.join(app_dir, "clip_logs")
+            if os.path.isdir(clip_dir):
+                for fn in os.listdir(clip_dir):
+                    if fn.lower().endswith(".txt"):
+                        candidates.append(("Clip Log", os.path.join(clip_dir, fn)))
+            legacy_clip = os.path.join(app_dir, "cooldown_clips.txt")
+            if os.path.isfile(legacy_clip):
+                candidates.append(("Legacy Clip", legacy_clip))
+        if filt in ("All Session Logs", "Moments Logs"):
+            mom_dir = os.path.join(app_dir, "moments_logs")
+            if os.path.isdir(mom_dir):
+                for fn in os.listdir(mom_dir):
+                    if fn.lower().endswith(".txt"):
+                        candidates.append(("Moments", os.path.join(mom_dir, fn)))
+            legacy_mom = os.path.join(app_dir, "recording_moments.txt")
+            if os.path.isfile(legacy_mom):
+                candidates.append(("Legacy Moments", legacy_mom))
+
+        rows = []
+        for kind, path in candidates:
+            try:
+                st = os.stat(path)
+                rows.append((kind, path, st.st_mtime, st.st_size))
+            except OSError:
+                pass
+        rows.sort(key=lambda r: r[2], reverse=True)
+        return rows
+
+    def _refresh_session_logs_list(self):
+        if not hasattr(self, "list_session_logs"):
+            return
+        cur_item = self.list_session_logs.currentItem()
+        prev_path = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item else None
+
+        self.list_session_logs.blockSignals(True)
+        self.list_session_logs.clear()
+        rows = self._collect_session_log_files()
+        sel_row = 0
+        for idx, (kind, path, mtime, size_b) in enumerate(rows):
+            dt_str = datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S")
+            kb = max(0.1, size_b / 1024.0)
+            it = QListWidgetItem(f"[{kind}] {os.path.basename(path)}   ({kb:.1f} KB • {dt_str})")
+            it.setData(Qt.ItemDataRole.UserRole, path)
+            it.setToolTip(path)
+            self.list_session_logs.addItem(it)
+            if prev_path and path == prev_path:
+                sel_row = idx
+        if self.list_session_logs.count() > 0:
+            self.list_session_logs.setCurrentRow(sel_row)
+        self.list_session_logs.blockSignals(False)
+        self._load_selected_session_log()
+
+    def _get_selected_log_path(self) -> str:
+        if not hasattr(self, "list_session_logs"):
+            return ""
+        it = self.list_session_logs.currentItem()
+        return str(it.data(Qt.ItemDataRole.UserRole) or "") if it else ""
+
+    def _load_selected_session_log(self):
+        if not hasattr(self, "txt_session_log_view"):
+            return
+        path = self._get_selected_log_path()
+        if not path or not os.path.isfile(path):
+            self.txt_session_log_view.setPlainText("")
+            return
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                text = f.read()
+            q = self.txt_log_search.text().strip().lower() if hasattr(self, "txt_log_search") else ""
+            if q:
+                lines = [ln for ln in text.splitlines() if q in ln.lower()]
+                text = "\n".join(lines) if lines else f"(No lines matching '{q}')"
+            self.txt_session_log_view.setPlainText(text)
+        except Exception as e:
+            self.txt_session_log_view.setPlainText(f"Could not read log file: {e}")
+
+    def _open_selected_raw_log(self):
+        path = self._get_selected_log_path()
+        if not path or not os.path.isfile(path):
+            return
+        try:
+            os.startfile(path)
+        except Exception as e:
+            QMessageBox.warning(self, "Open Raw File", f"Could not open file: {e}")
+
+    def _open_logs_folder(self):
+        app_dir = getattr(self.engine, "app_dir", "") or os.path.join(
+            os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx"
+        )
+        clip_dir = os.path.join(app_dir, "clip_logs")
+        os.makedirs(clip_dir, exist_ok=True)
+        try:
+            os.startfile(clip_dir)
+        except Exception as e:
+            QMessageBox.warning(self, "Open Folder", f"Could not open folder: {e}")
+
+    def _copy_selected_log_text(self):
+        if not hasattr(self, "txt_session_log_view"):
+            return
+        QApplication.clipboard().setText(self.txt_session_log_view.toPlainText())
+
+    def _export_selected_log_file(self):
+        path = self._get_selected_log_path()
+        if not path or not os.path.isfile(path):
+            return
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "Export Log File", os.path.basename(path), "Text Files (*.txt);;All Files (*.*)"
+        )
+        if not dest:
+            return
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as src, open(dest, "w", encoding="utf-8") as dst:
+                dst.write(src.read())
+        except Exception as e:
+            QMessageBox.warning(self, "Export Failed", f"Could not export log file: {e}")
+
+    def _delete_selected_session_log(self):
+        path = self._get_selected_log_path()
+        if not path or not os.path.isfile(path):
+            return
+        res = QMessageBox.question(
+            self,
+            "Delete Log File",
+            f"Are you sure you want to permanently delete:\n{os.path.basename(path)}?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if res != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            os.remove(path)
+            self._refresh_session_logs_list()
+        except Exception as e:
+            QMessageBox.warning(self, "Delete Failed", f"Could not delete file: {e}")
 
     # ------------------ UI Helpers & Load / Save ------------------
 
