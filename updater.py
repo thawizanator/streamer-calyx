@@ -8,7 +8,7 @@ import urllib.error
 from PyQt6.QtCore import QThread, pyqtSignal
 
 CURRENT_VERSION = "4.0.0-beta.2"
-BUILD_COMMIT = "16bc593"
+BUILD_COMMIT = "f9b1324"
 BUILD_DATE = "2026-11-28"
 
 _cached_build_commit = None
