@@ -1016,8 +1016,25 @@ class RedBorderOverlay(QMainWindow):
                 else:
                     if role == "director" and sub == "p2p":
                         slobs.configure_connection(mode="webrtc_client")
+                    elif role in ("streamer", "hybrid") or (role == "director" and sub == "lan"):
+                        ds = getattr(self, "director_settings", {}) or {}
+                        cfg_mode = str(ds.get("conn_mode", "local") or "local").strip().lower()
+                        if cfg_mode == "webrtc_client" or (role == "director" and sub == "lan"):
+                            cfg_mode = "remote" if (role == "director" and sub == "lan") else "local"
+                        try:
+                            r_port = int(ds.get("remote_port", 59650))
+                        except Exception:
+                            r_port = 59650
+                        slobs.configure_connection(
+                            mode=cfg_mode,
+                            host=str(ds.get("remote_host", "127.0.0.1") or "127.0.0.1"),
+                            port=r_port,
+                            token=str(ds.get("api_key", "") or ""),
+                        )
                     if hasattr(slobs, "resume_watchdog"):
                         slobs.resume_watchdog()
+                    if not slobs.is_connected():
+                        slobs.connect_client()
         except Exception as e:
             log_debug("SYSTEM", f"apply_role_daemons slobs error: {e}")
 

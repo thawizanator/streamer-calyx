@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFrame, QScrollArea, QCheckBox, QLineEdit, QMessageBox,
     QComboBox, QSpinBox, QProgressBar, QDialog, QListWidget,
-    QListWidgetItem, QGridLayout, QDialogButtonBox
+    QListWidgetItem, QGridLayout, QDialogButtonBox, QSizePolicy
 )
 from PyQt6.QtGui import QColor
 
@@ -178,6 +178,8 @@ class StreamLaunchTab(QWidget):
         """)
 
         container = QWidget()
+        container.setMinimumWidth(0)
+        container.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         container.setStyleSheet("background-color: transparent;")
         layout = QVBoxLayout(container)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -198,10 +200,10 @@ class StreamLaunchTab(QWidget):
 
         hdr_row = QHBoxLayout()
         lbl_title = QLabel("🚀  <b>MISSION CONTROL - STREAM LAUNCHPAD</b>")
+        lbl_title.setWordWrap(True)
         lbl_title.setStyleSheet("font-size: 14px; color: #efeff1; font-weight: bold; letter-spacing: 0.5px;")
         lbl_title.setToolTip("Central command orchestrator to verify all systems and initiate your broadcast.")
-        hdr_row.addWidget(lbl_title)
-        hdr_row.addStretch()
+        hdr_row.addWidget(lbl_title, 1)
 
         self.lbl_stream_status = QLabel("<span style='color: #a1a1aa;'>● STANDBY</span>")
         self.lbl_stream_status.setTextFormat(Qt.TextFormat.RichText)
@@ -258,22 +260,28 @@ class StreamLaunchTab(QWidget):
 
         chk_row.addWidget(self.chk_launch_chrono)
         chk_row.addWidget(self.chk_launch_trivia)
+        chk_row.addStretch()
+        opt_layout.addLayout(chk_row)
 
+        chk_row2 = QHBoxLayout()
+        chk_row2.setSpacing(12)
         self.chk_launch_discord = QCheckBox("💬 Post 'Going Live' to Discord")
         self.chk_launch_discord.setToolTip("Dispatches your personal Discord Going-Live webhook embed when Go for Launch is clicked.")
         self.chk_launch_discord.setStyleSheet("font-size: 11px; color: #efeff1;")
         d_cfg = getattr(self.overlay, "discord_go_live", {}) if self.overlay else {}
         self.chk_launch_discord.setChecked(bool(isinstance(d_cfg, dict) and d_cfg.get("post_on_launch", False)))
         self.chk_launch_discord.toggled.connect(self._on_launch_options_changed)
-        chk_row.addWidget(self.chk_launch_discord)
-        chk_row.addStretch()
-        opt_layout.addLayout(chk_row)
+        chk_row2.addWidget(self.chk_launch_discord)
+        chk_row2.addStretch()
+        opt_layout.addLayout(chk_row2)
 
         self.lbl_chk_gateway = QLabel("• 🌐 Armed Destinations: <b>Twitch</b>")
+        self.lbl_chk_gateway.setWordWrap(True)
         self.lbl_chk_gateway.setStyleSheet("font-size: 11px; color: #efeff1;")
         opt_layout.addWidget(self.lbl_chk_gateway)
 
         self.lbl_chk_discord = QLabel("• 💬 Discord Going-Live Webhook: <span style='color: #71717a;'>Not Configured</span>")
+        self.lbl_chk_discord.setWordWrap(True)
         self.lbl_chk_discord.setStyleSheet("font-size: 11px; color: #efeff1;")
         opt_layout.addWidget(self.lbl_chk_discord)
         self.refresh_discord_status()
@@ -285,18 +293,19 @@ class StreamLaunchTab(QWidget):
         row_launch_btns.setSpacing(10)
 
         self.btn_master_launch = QPushButton("🚀  GO FOR LAUNCH")
+        self.btn_master_launch.setMinimumWidth(0)
         self.btn_master_launch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_master_launch.setToolTip("Initiates Streamlabs broadcast, starts Chronos count-up timer, and activates Trivia cycler.")
         self.btn_master_launch.setStyleSheet("""
             QPushButton {
                 background-color: #9146ff;
                 color: #ffffff;
-                font-size: 14px;
+                font-size: 13px;
                 font-weight: bold;
-                padding: 12px 20px;
+                padding: 10px 10px;
                 border-radius: 6px;
                 border: 1px solid #a970ff;
-                letter-spacing: 1px;
+                letter-spacing: 0.5px;
             }
             QPushButton:hover {
                 background-color: #a970ff;
@@ -310,15 +319,16 @@ class StreamLaunchTab(QWidget):
         row_launch_btns.addWidget(self.btn_master_launch, 2)
 
         self.btn_deorbit = QPushButton("☄️  DE-ORBIT / END")
+        self.btn_deorbit.setMinimumWidth(0)
         self.btn_deorbit.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_deorbit.setToolTip("Execute automated De-Orbit shutdown sequence (Outro scene, mute mics, countdown, stop stream).")
         self.btn_deorbit.setStyleSheet("""
             QPushButton {
                 background-color: #b45309;
                 color: #ffffff;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: bold;
-                padding: 12px 14px;
+                padding: 10px 10px;
                 border-radius: 6px;
                 border: 1px solid #f59e0b;
             }
@@ -759,11 +769,23 @@ class StreamLaunchTab(QWidget):
                 if ml and hasattr(ml, "reset_session"):
                     ml.reset_session()
             
-            # 1. Start Stream in SLOBS if connected
+            # 1. Start Stream in SLOBS if connected (reconnect if needed)
+            if not self.slobs_client.is_connected():
+                try:
+                    self.slobs_client.connect_client()
+                except Exception:
+                    pass
             if self.slobs_client.is_connected():
                 try:
-                    self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
-                    log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
+                    cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
+                    if cur_status not in ("live", "starting"):
+                        if getattr(self.slobs_client, "_mode", "local") == "remote":
+                            self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
+                        else:
+                            self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
+                        log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
+                    else:
+                        log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
                 except Exception as e:
                     log_debug("LAUNCHPAD", f"Error toggling streaming: {e}")
             else:
