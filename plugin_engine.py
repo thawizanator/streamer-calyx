@@ -764,6 +764,21 @@ class PluginManager(QObject):
         if changed:
             self.plugins_changed.emit()
 
+    def shutdown(self):
+        """Unloads all plugins and flushes widget deletions while PluginManager is still alive."""
+        for pid in list(self._registry.keys()):
+            try:
+                self.unload_plugin(pid)
+            except Exception:
+                pass
+        try:
+            from PyQt6.QtWidgets import QApplication
+            app = QApplication.instance()
+            if app is not None:
+                app.processEvents()
+        except Exception:
+            pass
+
     def install_calyxplugin(self, archive_path: str) -> Tuple[bool, str]:
         ok, manifest, msg = inspect_calyxplugin_archive(archive_path)
         if not ok:

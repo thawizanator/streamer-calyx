@@ -1847,6 +1847,11 @@ class RedBorderOverlay(QMainWindow):
                 self.input_manager.shutdown()
             except Exception:
                 pass
+        if hasattr(self, "plugin_manager") and self.plugin_manager and hasattr(self.plugin_manager, "shutdown"):
+            try:
+                self.plugin_manager.shutdown()
+            except Exception:
+                pass
         try:
             import keyboard
             keyboard.unhook_all()

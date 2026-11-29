@@ -339,6 +339,27 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             mock_ld.assert_called_once_with("calyx.streamelements")
             self.assertNotIn("calyx.streamelements", pm._role_suspended_plugins)
 
+    def test_plugin_manager_shutdown_flushes_widget_destroyed_safely(self):
+        from PyQt6.QtWidgets import QWidget
+        tmp = tempfile.mkdtemp(prefix="calyx_pm_shut_")
+        ov = _DummyOverlay()
+        pm = PluginManager(overlay=ov, plugins_dir=tmp)
+        w = QWidget()
+        cb = lambda: None
+        pm.services_changed.connect(cb)
+        w.destroyed.connect(lambda: pm.services_changed.disconnect(cb) if hasattr(pm, "services_changed") else None)
+        pm._registry["test.plug"] = {
+            "id": "test.plug",
+            "enabled": True,
+            "instance": MagicMock(),
+            "widget": w,
+            "manifest": {"permissions": []},
+            "builtin": False,
+            "path": tmp,
+        }
+        w.deleteLater()
+        pm.shutdown()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
