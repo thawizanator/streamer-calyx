@@ -239,6 +239,11 @@ class CyclerTab(QWidget):
         self.btn_sample_socials.setToolTip("Load stream socials & rules template (5 lines)")
         self.btn_sample_socials.clicked.connect(self._load_sample_socials)
         preset_layout.addWidget(self.btn_sample_socials)
+
+        self.btn_sync_socials = QPushButton("🔄 Sync from Linked Accounts")
+        self.btn_sync_socials.setToolTip("Generate rotating social cards from your Twitch, YouTube, Kick, Discord, and Creator Socials handles.")
+        self.btn_sync_socials.clicked.connect(self._sync_from_linked_accounts)
+        preset_layout.addWidget(self.btn_sync_socials)
         preset_layout.addStretch()
         grp_list_lay.addLayout(preset_layout)
 
@@ -512,6 +517,19 @@ class CyclerTab(QWidget):
     def _load_sample_socials(self):
         self.engine.load_sample_socials()
         self._persist_settings()
+
+    def _sync_from_linked_accounts(self):
+        from cycler_engine import seed_creator_socials
+        overlay = getattr(self.main_win, "overlay", None)
+        if seed_creator_socials(overlay, force=True):
+            self._persist_settings()
+        else:
+            QMessageBox.information(
+                self,
+                "Sync Socials",
+                "No linked broadcast or creator social handles were found yet.\n"
+                "Link Twitch, YouTube, Kick, or enter handles in the Setup Wizard first.",
+            )
 
     def _on_import_txt(self):
         fn, _ = QFileDialog.getOpenFileName(self, "Import Text Lines or Trivia", "", "Text Files (*.txt);;All Files (*.*)")

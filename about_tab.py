@@ -326,7 +326,7 @@ class AboutTab(QWidget):
         soc_grid.setSpacing(6)
 
         social_defs = [
-            ("💬 Discord Community", "Join the Discord server for beta previews, plugins & support.", "https://discord.gg/thawizanator", "#5865F2"),
+            ("💬 Discord Community", "Join the Discord server for beta previews, plugins & support.", "https://discord.gg/YS6DRbpMpS", "#5865F2"),
             ("🟣 Twitch Channel", "Watch ThaWizanator live on Twitch.", "https://www.twitch.tv/thawizanator", "#9146FF"),
             ("🔴 YouTube Channel", "Subscribe for tutorials, stream highlights & dev logs.", "https://www.youtube.com/@thawizanator", "#EF4444"),
             ("🐙 GitHub Profile", "Explore ThaWizanator's open-source repositories.", f"https://github.com/{GITHUB_REPO}", "#3f3f46"),

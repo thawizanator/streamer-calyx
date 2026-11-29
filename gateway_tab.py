@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -270,6 +271,83 @@ class MultiPlatformGatewayTab(QWidget):
         layout.addWidget(grp_kick)
 
         # ------------------------------------------------------------------
+        # 4.5. Personal Discord "Going Live" Webhook Card (v4.0.0-beta.2)
+        # ------------------------------------------------------------------
+        from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, validate_discord_webhook_url
+        d_cfg = getattr(self.overlay, "discord_go_live", {}) if self.overlay else {}
+        if not isinstance(d_cfg, dict):
+            d_cfg = {}
+
+        grp_discord = QGroupBox("💬 Personal Discord \"Going Live\" Webhook")
+        lay_discord = QVBoxLayout(grp_discord)
+        lay_discord.setSpacing(6)
+
+        self.chk_discord_enabled = QCheckBox("Enable Discord Going-Live Webhook (Your Own Server Channel Only)")
+        self.chk_discord_enabled.setStyleSheet("font-weight: bold;")
+        self.chk_discord_enabled.setChecked(bool(d_cfg.get("enabled", False)))
+        self.chk_discord_enabled.setToolTip(
+            "Posts a Going-Live card to your own Discord server webhook when triggered from Launchpad or IFTTT."
+        )
+        self.chk_discord_enabled.toggled.connect(self._on_config_changed)
+        lay_discord.addWidget(self.chk_discord_enabled)
+
+        d_form = QFormLayout()
+        d_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        d_form.setSpacing(6)
+
+        url_row = QHBoxLayout()
+        self.txt_discord_webhook = QLineEdit(str(d_cfg.get("webhook_url", "")))
+        self.txt_discord_webhook.setMinimumWidth(0)
+        self.txt_discord_webhook.setEchoMode(QLineEdit.EchoMode.Password)
+        self.txt_discord_webhook.setPlaceholderText("https://discord.com/api/webhooks/...")
+        self.txt_discord_webhook.editingFinished.connect(self._on_config_changed)
+        url_row.addWidget(self.txt_discord_webhook, 1)
+
+        self.btn_discord_reveal = QPushButton("👁️")
+        self.btn_discord_reveal.setCheckable(True)
+        self.btn_discord_reveal.setFixedWidth(34)
+        self.btn_discord_reveal.setToolTip("Show or hide the Discord Webhook URL")
+        self.btn_discord_reveal.toggled.connect(
+            lambda vis: self.txt_discord_webhook.setEchoMode(
+                QLineEdit.EchoMode.Normal if vis else QLineEdit.EchoMode.Password
+            )
+        )
+        url_row.addWidget(self.btn_discord_reveal)
+        d_form.addRow("Webhook URL:", url_row)
+
+        self.combo_discord_ping = QComboBox()
+        self.combo_discord_ping.setEditable(True)
+        self.combo_discord_ping.addItems(["", "@everyone", "@here"])
+        self.combo_discord_ping.setCurrentText(str(d_cfg.get("ping_target", "")))
+        self.combo_discord_ping.setToolTip("Optional ping prefix: leave blank, @everyone, @here, or <@&RoleID>.")
+        self.combo_discord_ping.currentTextChanged.connect(lambda _t: self._on_config_changed())
+        d_form.addRow("Ping Target (opt.):", self.combo_discord_ping)
+
+        self.txt_discord_template = QLineEdit(str(d_cfg.get("message_template", "") or DEFAULT_GO_LIVE_TEMPLATE))
+        self.txt_discord_template.setMinimumWidth(0)
+        self.txt_discord_template.setPlaceholderText(DEFAULT_GO_LIVE_TEMPLATE)
+        self.txt_discord_template.setToolTip("Tokens: {channel}, {title}, {category}, {url}, {platforms}")
+        self.txt_discord_template.editingFinished.connect(self._on_config_changed)
+        d_form.addRow("Message Template:", self.txt_discord_template)
+        lay_discord.addLayout(d_form)
+
+        d_btns = QHBoxLayout()
+        self.btn_discord_test = QPushButton("📨 Send Test Embed")
+        self.btn_discord_test.setStyleSheet("background-color: #5865F2; color: white; font-weight: bold; padding: 4px 12px; border-radius: 4px;")
+        self.btn_discord_test.clicked.connect(self._on_test_discord_webhook)
+        d_btns.addWidget(self.btn_discord_test)
+
+        init_url = str(d_cfg.get("webhook_url", ""))
+        self.lbl_discord_status = QLabel(
+            "🟢 Webhook ready" if validate_discord_webhook_url(init_url) else "⚪ Not configured"
+        )
+        self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #9ca3af;")
+        d_btns.addWidget(self.lbl_discord_status, 1)
+        lay_discord.addLayout(d_btns)
+
+        layout.addWidget(grp_discord)
+
+        # ------------------------------------------------------------------
         # 5. Multi-Stream Unified Event Dispatcher Card (13.3)
         # ------------------------------------------------------------------
         grp_disp = QGroupBox("🚀 Multi-Stream Unified Event Dispatcher")
@@ -351,6 +429,30 @@ class MultiPlatformGatewayTab(QWidget):
         self.gateway.kick_webhook_url = self.txt_kick_webhook.text().strip()
         self.gateway.kick_client_id = self.txt_kick_client_id.text().strip()
         self.gateway.kick_access_token = self.txt_kick_token.text().strip()
+
+        if self.overlay and hasattr(self, "chk_discord_enabled"):
+            from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, validate_discord_webhook_url
+            d_cfg = getattr(self.overlay, "discord_go_live", {})
+            if not isinstance(d_cfg, dict):
+                d_cfg = {}
+            url_val = self.txt_discord_webhook.text().strip()
+            d_cfg["enabled"] = self.chk_discord_enabled.isChecked()
+            d_cfg["webhook_url"] = url_val
+            d_cfg["ping_target"] = self.combo_discord_ping.currentText().strip()
+            d_cfg["message_template"] = self.txt_discord_template.text().strip() or DEFAULT_GO_LIVE_TEMPLATE
+            self.overlay.discord_go_live = d_cfg
+            if hasattr(self, "lbl_discord_status"):
+                if not url_val:
+                    self.lbl_discord_status.setText("⚪ Not configured")
+                    self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #9ca3af;")
+                elif validate_discord_webhook_url(url_val):
+                    self.lbl_discord_status.setText("🟢 Webhook URL valid")
+                    self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #34d399;")
+                else:
+                    self.lbl_discord_status.setText("⚠️ Invalid Discord webhook URL")
+                    self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #fbbf24;")
+            if self.main_win and hasattr(self.main_win, "tab_launch") and hasattr(self.main_win.tab_launch, "refresh_discord_status"):
+                self.main_win.tab_launch.refresh_discord_status()
 
         self.gateway.start_watchdog_if_ready()
         self.gateway.gateway_status_changed.emit()
@@ -542,3 +644,47 @@ class MultiPlatformGatewayTab(QWidget):
             parts.append(f"{icon} {plat.upper()}: {res.get('message', '')}")
         line = f"[{ts}] {summary}\n   " + " | ".join(parts)
         self.txt_dispatch_log.append(line)
+
+    def refresh_discord_fields(self):
+        """Syncs Discord Going-Live UI controls from overlay.discord_go_live."""
+        if not self.overlay or not hasattr(self, "chk_discord_enabled"):
+            return
+        from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, validate_discord_webhook_url
+        d_cfg = getattr(self.overlay, "discord_go_live", {}) or {}
+        for w in (self.chk_discord_enabled, self.txt_discord_webhook, self.combo_discord_ping, self.txt_discord_template):
+            w.blockSignals(True)
+        self.chk_discord_enabled.setChecked(bool(d_cfg.get("enabled", False)))
+        self.txt_discord_webhook.setText(str(d_cfg.get("webhook_url", "")))
+        self.combo_discord_ping.setCurrentText(str(d_cfg.get("ping_target", "")))
+        self.txt_discord_template.setText(str(d_cfg.get("message_template", "") or DEFAULT_GO_LIVE_TEMPLATE))
+        for w in (self.chk_discord_enabled, self.txt_discord_webhook, self.combo_discord_ping, self.txt_discord_template):
+            w.blockSignals(False)
+        url_val = str(d_cfg.get("webhook_url", "")).strip()
+        if validate_discord_webhook_url(url_val):
+            self.lbl_discord_status.setText("🟢 Webhook ready")
+            self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #34d399;")
+        else:
+            self.lbl_discord_status.setText("⚪ Not configured")
+            self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #9ca3af;")
+
+    def _on_test_discord_webhook(self):
+        self._on_config_changed()
+        if not self.overlay or not hasattr(self.overlay, "dispatch_discord_webhook"):
+            return
+        self.btn_discord_test.setEnabled(False)
+        self.lbl_discord_status.setText("⏳ Sending test embed...")
+        self.lbl_discord_status.setStyleSheet("font-size: 11px; color: #93c5fd;")
+        svc = getattr(self.overlay, "discord_service", None)
+        if svc is not None:
+            def _on_res(ok: bool, msg: str):
+                try:
+                    svc.post_completed.disconnect(_on_res)
+                except Exception:
+                    pass
+                self.btn_discord_test.setEnabled(True)
+                self.lbl_discord_status.setText(f"✅ {msg}" if ok else f"⚠️ {msg}")
+                self.lbl_discord_status.setStyleSheet(
+                    "font-size: 11px; color: #34d399;" if ok else "font-size: 11px; color: #fbbf24;"
+                )
+            svc.post_completed.connect(_on_res)
+        self.overlay.dispatch_discord_webhook(force=True)

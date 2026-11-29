@@ -534,6 +534,7 @@ class PluginManager(QObject):
         self._event_listeners: Dict[str, List[Tuple[str, Callable]]] = {}
         self._command_listeners: Dict[str, List[Tuple[str, Callable]]] = {}
         self._hotkey_hooks: Dict[str, List[Any]] = {}
+        self._role_suspended_plugins: set[str] = set()
         self._services: Dict[str, Dict[str, Any]] = {}
         self._errors: Dict[str, str] = {}
         self._settings_window: Any = None
@@ -728,10 +729,40 @@ class PluginManager(QObject):
         self._enabled_state[plugin_id] = bool(enabled)
         self._save_state()
         if enabled:
+            self._role_suspended_plugins.discard(plugin_id)
             self.load_plugin(plugin_id)
         else:
+            self._role_suspended_plugins.discard(plugin_id)
             self.unload_plugin(plugin_id)
         self.plugins_changed.emit()
+
+    def apply_role_profile(self, role_profile: str):
+        """
+        Temporarily suspends host-only service_provider plugins (StreamElements/Streamlabs)
+        when in `director` role without mutating plugin_state.json, and restores them
+        when returning to `streamer` or `hybrid`.
+        """
+        role = (role_profile or "streamer").strip().lower()
+        changed = False
+        if role == "director":
+            for pid, info in list(self._registry.items()):
+                perms = set(info.get("manifest", {}).get("permissions", []) or [])
+                if "service_provider" in perms and info.get("enabled"):
+                    if info.get("instance") is not None:
+                        self.unload_plugin(pid)
+                        self._role_suspended_plugins.add(pid)
+                        changed = True
+                    elif pid in self._enabled_state:
+                        self._role_suspended_plugins.add(pid)
+        else:
+            for pid in list(self._role_suspended_plugins):
+                info = self._registry.get(pid)
+                if info and info.get("enabled") and info.get("instance") is None:
+                    self.load_plugin(pid)
+                    changed = True
+                self._role_suspended_plugins.discard(pid)
+        if changed:
+            self.plugins_changed.emit()
 
     def install_calyxplugin(self, archive_path: str) -> Tuple[bool, str]:
         ok, manifest, msg = inspect_calyxplugin_archive(archive_path)

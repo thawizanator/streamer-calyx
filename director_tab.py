@@ -530,7 +530,7 @@ class DirectorTab(QWidget):
         self.remote_host = "127.0.0.1"
         self.remote_port = "59650"
         self.api_key = ""
-        self.stream_url = "https://twitch.tv/thawizanator"
+        self.stream_url = ""
         self.target_monitor_idx = 0
         self.app_mode = True
         self.scenes = [
@@ -1467,6 +1467,62 @@ class DirectorTab(QWidget):
             if not visible and self.tabs_director.currentIndex() == 2:
                 self.tabs_director.setCurrentIndex(0)
 
+    def set_role_profile(self, role_profile: str, director_subrole: str = "p2p"):
+        """Scopes Stream Director UI & background bridges for the active role profile."""
+        role = (role_profile or "streamer").strip().lower()
+        sub = (director_subrole or "p2p").strip().lower()
+        is_director = (role == "director")
+        self.is_streamer_mode = role in ("streamer", "hybrid")
+
+        if hasattr(self, "combo_conn_mode") and self.combo_conn_mode:
+            if is_director:
+                target_mode = "remote" if sub == "lan" else "webrtc_client"
+                idx = self.combo_conn_mode.findData(target_mode)
+                if idx >= 0 and self.combo_conn_mode.currentIndex() != idx:
+                    self.combo_conn_mode.setCurrentIndex(idx)
+                self.combo_conn_mode.setEnabled(False)
+            else:
+                self.combo_conn_mode.setEnabled(True)
+
+        if hasattr(self, "btn_push_sync") and self.btn_push_sync:
+            self.btn_push_sync.setVisible(not is_director)
+
+        if hasattr(self, "tabs_director") and self.tabs_director:
+            remote_host_visible = self.is_streamer_mode and getattr(self, "conn_mode", "local") != "webrtc_client"
+            self.tabs_director.setTabVisible(2, remote_host_visible)
+            if not remote_host_visible and self.tabs_director.currentIndex() == 2:
+                self.tabs_director.setCurrentIndex(0)
+
+        self.teardown_role_bridges(role)
+
+    def teardown_role_bridges(self, role_profile: str):
+        """Stops unused LAN/WebRTC host or client bridges for the active role."""
+        role = (role_profile or "streamer").strip().lower()
+        if role not in ("streamer", "hybrid"):
+            self.stop_lan_soundboard_server()
+            if getattr(self, "host_webrtc", None):
+                try:
+                    self.host_webrtc.stop_session()
+                except Exception:
+                    pass
+                self.host_webrtc = None
+            if getattr(self, "lan_video_server", None):
+                try:
+                    self.lan_video_server.stop()
+                except Exception:
+                    pass
+                self.lan_video_server = None
+        else:
+            self._ensure_lan_soundboard_server()
+
+        if role != "director" and getattr(self, "conn_mode", "local") != "webrtc_client":
+            if getattr(self, "client_webrtc", None):
+                try:
+                    self.client_webrtc.stop_session()
+                except Exception:
+                    pass
+                self.client_webrtc = None
+
     def _sync_permissions_file(self):
         try:
             app_path = get_permissions_file_path()
@@ -1922,8 +1978,21 @@ class DirectorTab(QWidget):
                 self._ensure_lan_soundboard_server()
         self._on_settings_changed()
 
+    def stop_lan_soundboard_server(self):
+        """Stops the Soundboard LAN Bridge server (port 59651) cleanly."""
+        if getattr(self, "soundboard_lan_server", None):
+            try:
+                self.soundboard_lan_server.stop()
+            except Exception:
+                pass
+
     def _ensure_lan_soundboard_server(self):
         """Initializes and runs the Soundboard LAN Bridge server on the Streamer rig (port 59651)."""
+        overlay = getattr(self.main_win, "overlay", None)
+        role = getattr(overlay, "role_profile", "streamer") if overlay else "streamer"
+        if role not in ("streamer", "hybrid"):
+            self.stop_lan_soundboard_server()
+            return
         engine = self.soundboard_engine
         if not engine:
             return

@@ -1,0 +1,396 @@
+"""
+Automated QA & Regression Suite for Streamer Calyx v4.0.0-beta.2
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import QTimer
+from PyQt6.QtGui import QColor
+from PyQt6.QtWidgets import QApplication
+
+import about_tab
+import cycler_engine
+import discord_webhook
+from plugin_engine import PluginManager
+from settings_ui import PAGE_TITLES, SIDEBAR_CATEGORIES, SettingsWindow
+from setup_wizard import SetupWizardDialog
+
+_APP = QApplication.instance() or QApplication([])
+
+
+class _DummyEngine:
+    def __init__(self, enabled: bool = False):
+        self.enabled = enabled
+        self.streamer_mode_active = False
+        self.selected_device_name = ""
+        self.voice_profile = "dynamic"
+        self.genre_preset = "default"
+        self.items = [dict(x) for x in cycler_engine.SAMPLE_TRIVIA]
+        self.interval_seconds = 20
+        self.seconds_remaining = 20
+        self.current_index = 0
+        self.subphase = "QUESTION"
+        self.items_changed = MagicMock()
+
+    def set_streamer_mode(self, val: bool):
+        self.streamer_mode_active = bool(val)
+
+    def get_available_devices(self):
+        return []
+
+    def get_output_devices(self):
+        return []
+
+    def set_device_by_name(self, name: str):
+        self.selected_device_name = name
+
+    def set_output_device(self, name: str):
+        self.selected_device_name = name
+
+    def _publish_current_state(self):
+        pass
+
+    def export_settings(self):
+        return {}
+
+
+class _DummyOverlay:
+    def __init__(self):
+        self.role_profile = "streamer"
+        self.director_subrole = "p2p"
+        self.unlocked_tab_overrides = []
+        self.streamer_mode = True
+        self.content_creator_mode = True
+        self.target_monitor_index = 0
+        self.border_color = QColor("#ff0000")
+        self.border_thickness = 10
+        self.border_opacity = 1.0
+        self.is_flashing = False
+        self.flash_speed_name = "Squirrel"
+        self.activation_hotkey = "ctrl+add"
+        self.primary_hotkey_enabled = False
+        self.start_on_boot = False
+        self.update_channel = "beta"
+        self.theme_preference = "dark"
+        self.sidebar_collapsed = False
+        self.collapsed_categories = []
+        self.setup_wizard_completed = True
+        self.beta_telemetry_acknowledged = True
+        self.twitch_channel = "teststreamer"
+        self.twitch_login = "teststreamer"
+        self.twitch_display_name = "TestStreamer"
+        self.twitch_user_id = "12345"
+        self.twitch_token = "tok_abc"
+        self.twitch_client_id = "cid_abc"
+        self.twitch_redirect_uri = "http://localhost:17563"
+        self.twitch_macros = []
+        self.director_settings = {"p2p_passkey_raw": "DIR-1111-2222"}
+        self.creator_socials = {
+            "youtube_handle": "",
+            "kick_slug": "",
+            "discord_invite": "",
+            "tiktok_handle": "",
+            "x_handle": "",
+            "bluesky_handle": "",
+        }
+        self.discord_go_live = {
+            "enabled": False,
+            "webhook_url": "",
+            "ping_target": "",
+            "message_template": discord_webhook.DEFAULT_GO_LIVE_TEMPLATE,
+            "post_on_launch": False,
+        }
+        self.auto_clip_engine = _DummyEngine(enabled=False)
+        self.soundboard_engine = _DummyEngine(enabled=False)
+        self.cycler_engine = _DummyEngine(enabled=False)
+        self.input_manager = None
+        self.platform_gateway = None
+        self.plugin_manager = None
+        self.settings_window = None
+        self.saved_count = 0
+
+    def save_settings(self):
+        self.saved_count += 1
+
+    def set_role_profile(self, rp: str, sub: str | None = None, *, save: bool = True):
+        self.role_profile = rp
+        if sub is not None:
+            self.director_subrole = sub
+        if rp in ("streamer", "hybrid"):
+            self.streamer_mode = True
+            self.content_creator_mode = True
+        elif rp == "content_creator":
+            self.streamer_mode = False
+            self.content_creator_mode = True
+        elif rp == "director":
+            self.streamer_mode = False
+            self.content_creator_mode = False
+        if self.auto_clip_engine:
+            self.auto_clip_engine.set_streamer_mode(rp in ("streamer", "content_creator", "hybrid"))
+        if self.settings_window and hasattr(self.settings_window, "update_role_profile_state"):
+            self.settings_window.update_role_profile_state()
+        if save:
+            self.save_settings()
+
+    def set_primary_hotkey_enabled(self, enabled: bool):
+        self.primary_hotkey_enabled = bool(enabled)
+
+    def update_monitor_geometry(self, idx: int):
+        pass
+
+    def identify_monitors(self):
+        pass
+
+
+class _DummySettingsWin(SettingsWindow.__bases__[0]):
+    def __init__(self, overlay):
+        super().__init__()
+        self.overlay = overlay
+        self.tab_monitor = SimpleNamespace(
+            monitor_combo=SimpleNamespace(setCurrentIndex=lambda _i: None),
+            refresh_monitors=lambda: None,
+        )
+        self.tab_audio = SimpleNamespace(refresh_devices=lambda: None)
+        self.tab_autoclip = SimpleNamespace(clip_vault=SimpleNamespace(replay_dir="", auto_rename=True, set_replay_dir=lambda p: None))
+        self.tab_gateway = SimpleNamespace(refresh_discord_fields=lambda: None)
+        self.tab_launch = SimpleNamespace(refresh_discord_status=lambda: None)
+        self.last_view_idx = None
+
+    def get_role_home_index(self):
+        role = self.overlay.role_profile
+        sub = self.overlay.director_subrole
+        if role in ("streamer", "hybrid"):
+            return 11
+        if role == "content_creator":
+            return 10 if self.overlay.auto_clip_engine.enabled else 0
+        return 3 if sub == "chat_mod" else 7
+
+    def set_view_index(self, idx: int):
+        self.last_view_idx = idx
+
+    def refresh_theme(self):
+        pass
+
+
+class TestBeta2BugFixes(unittest.TestCase):
+    def test_slobs_conn_checks_method_not_bound_truthiness(self):
+        ov = _DummyOverlay()
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        fake_client = MagicMock()
+        fake_client.is_connected.return_value = False
+        with patch("streamlabs_client.get_streamlabs_client", return_value=fake_client):
+            wiz._test_slobs_conn()
+        fake_client.configure_connection.assert_called_once()
+        fake_client.connect_client.assert_called_once()
+        self.assertIn("Not reachable", wiz.lbl_slobs_res.text())
+
+    def test_skip_wizard_preserves_existing_settings(self):
+        ov = _DummyOverlay()
+        ov.role_profile = "content_creator"
+        ov.target_monitor_index = 1
+        ov.setup_wizard_completed = True
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        wiz.rad_director.setChecked(True)
+        wiz._on_skip()
+        self.assertEqual(ov.role_profile, "content_creator")
+        self.assertEqual(ov.target_monitor_index, 1)
+        self.assertEqual(ov.saved_count, 0)
+
+    def test_monitor_index_reads_target_monitor_index(self):
+        ov = _DummyOverlay()
+        screens = _APP.screens()
+        expected = 1 if len(screens) > 1 else 0
+        ov.target_monitor_index = expected
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        self.assertEqual(wiz.combo_wiz_monitor.currentData(), expected)
+
+    def test_discord_invite_updated(self):
+        self.assertTrue(any("https://discord.gg/YS6DRbpMpS" in str(x) for x in cycler_engine.SAMPLE_SOCIALS))
+        about_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "about_tab.py")
+        with open(about_path, "r", encoding="utf-8") as f:
+            self.assertIn("https://discord.gg/YS6DRbpMpS", f.read())
+
+
+class TestDiscordWebhookAndSeeder(unittest.TestCase):
+    def test_webhook_validation_and_obfuscation(self):
+        valid1 = "https://discord.com/api/webhooks/1234567890/AbCdEf_123-xyz"
+        valid2 = "https://discordapp.com/api/webhooks/1234567890/AbCdEf_123-xyz"
+        self.assertTrue(discord_webhook.validate_discord_webhook_url(valid1))
+        self.assertTrue(discord_webhook.validate_discord_webhook_url(valid2))
+        self.assertFalse(discord_webhook.validate_discord_webhook_url("https://example.com/hook"))
+        self.assertFalse(discord_webhook.validate_discord_webhook_url(""))
+
+        obf = discord_webhook.obfuscate_webhook_url(valid1)
+        self.assertNotIn("discord.com", obf)
+        self.assertEqual(discord_webhook.deobfuscate_webhook_url(obf), valid1)
+
+    def test_payload_and_cooldown_guard(self):
+        payload = discord_webhook.build_going_live_payload(
+            channel="ThaWiz",
+            title="Ranked Grind",
+            category="Halo",
+            url="https://twitch.tv/thawiz",
+            ping_target="@everyone",
+        )
+        self.assertEqual(payload["content"], "@everyone")
+        self.assertEqual(payload["embeds"][0]["color"], 0x9146FF)
+        self.assertIn("Ranked Grind", payload["embeds"][0]["description"])
+
+        svc = discord_webhook.DiscordGoingLiveService()
+        with patch.object(discord_webhook.DiscordWebhookWorker, "start", lambda self: None):
+            ok1, _ = svc.dispatch_async("https://discord.com/api/webhooks/111/abc", payload, force=False, now=1000.0)
+            ok2, msg2 = svc.dispatch_async("https://discord.com/api/webhooks/111/abc", payload, force=False, now=1050.0)
+            ok3, _ = svc.dispatch_async("https://discord.com/api/webhooks/111/abc", payload, force=True, now=1050.0)
+        self.assertTrue(ok1)
+        self.assertFalse(ok2)
+        self.assertIn("cooldown", msg2.lower())
+        self.assertTrue(ok3)
+
+    def test_seed_creator_socials(self):
+        ov = _DummyOverlay()
+        ov.twitch_channel = "hero_stream"
+        ov.creator_socials["discord_invite"] = "https://discord.gg/hero"
+        ov.creator_socials["tiktok_handle"] = "@herotiktok"
+        td = SimpleNamespace(stream_url="")
+        ov.settings_window = SimpleNamespace(tab_director=td)
+        changed = cycler_engine.seed_creator_socials(ov, force=False)
+        self.assertTrue(changed)
+        self.assertEqual(td.stream_url, "https://twitch.tv/hero_stream")
+        joined = " ".join(it["a"] for it in ov.cycler_engine.items)
+        self.assertIn("twitch.tv/hero_stream", joined)
+        self.assertIn("https://discord.gg/hero", joined)
+
+
+class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
+    def test_role_tab_hiding_matrix_and_collapsed_sync(self):
+        ov = _DummyOverlay()
+        ov.cycler_engine = None
+        ov.auto_clip_engine = None
+        ov.soundboard_engine = None
+        with patch("streamlabs_client.get_streamlabs_client") as mock_get_slobs:
+            sl = MagicMock()
+            sl.is_connected.return_value = False
+            mock_get_slobs.return_value = sl
+            win = SettingsWindow(ov)
+            ov.settings_window = win
+
+            # Streamer -> Content Creator
+            ov.set_role_profile("content_creator")
+            self.assertTrue(win.btn_nav_autoclip.isHidden() is False)
+            self.assertTrue(win.btn_nav_launch.isHidden())
+            self.assertTrue(win.btn_nav_twitch.isHidden())
+            self.assertTrue(win.btn_nav_gateway.isHidden())
+            self.assertTrue(win.btn_nav_director.isHidden())
+            self.assertEqual(win.combo_collapsed_nav.findData(11), -1)
+
+            # Empty category ("STREAM TOOLS" or similar?) check: ensure no visible hdr_btn has 0 visible children
+            for cat_id, cat_box in win._cat_containers.items():
+                hdr_btn, _ = win._cat_headers[cat_id]
+                lay = cat_box.layout()
+                vis_children = sum(1 for i in range(lay.count()) if not lay.itemAt(i).widget().isHidden())
+                if vis_children == 0:
+                    self.assertTrue(hdr_btn.isHidden())
+
+            # Content Creator -> Director (chat_mod) while viewing Auto-Clip (10) -> redirects to 3
+            win.set_view_index(10)
+            ov.set_role_profile("director", "chat_mod")
+            self.assertEqual(win.stacked_pages.currentIndex(), 3)
+            self.assertTrue(win.btn_nav_director.isHidden())
+            self.assertFalse(win.btn_nav_twitch.isHidden())
+            self.assertEqual(win.tab_twitch.lbl_broadcaster_channel.text(), "🎯 Target Streamer's Channel:")
+
+            # Tokens & passkey preserved across switches
+            self.assertEqual(ov.twitch_token, "tok_abc")
+            self.assertEqual(ov.director_settings["p2p_passkey_raw"], "DIR-1111-2222")
+
+            # Stop timers on cleanup
+            if hasattr(win, "tab_launch"):
+                win.tab_launch.stop_telemetry()
+
+    def test_plugin_manager_suspends_service_providers_for_director(self):
+        tmp = tempfile.mkdtemp(prefix="calyx_pm_test_")
+        pm = PluginManager(overlay=_DummyOverlay(), plugins_dir=tmp)
+        pm._registry["calyx.streamelements"] = {
+            "id": "calyx.streamelements",
+            "enabled": True,
+            "instance": MagicMock(),
+            "manifest": {"permissions": ["service_provider"]},
+            "builtin": False,
+            "path": tmp,
+        }
+        pm._enabled_state["calyx.streamelements"] = True
+        with patch.object(pm, "unload_plugin") as mock_un, patch.object(pm, "load_plugin") as mock_ld:
+            pm.apply_role_profile("director")
+            mock_un.assert_called_once_with("calyx.streamelements")
+            self.assertIn("calyx.streamelements", pm._role_suspended_plugins)
+            pm._registry["calyx.streamelements"]["instance"] = None
+            pm.apply_role_profile("streamer")
+            mock_ld.assert_called_once_with("calyx.streamelements")
+            self.assertNotIn("calyx.streamelements", pm._role_suspended_plugins)
+
+
+class TestSetupWizardRoutes(unittest.TestCase):
+    def test_route_a_streamer_6_steps(self):
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        wiz.rad_streamer.setChecked(True)
+        wiz._show_route_step(0)
+        self.assertEqual(wiz.lbl_step_badge.text(), "STEP 1 OF 6")
+        for _ in range(5):
+            wiz._go_next()
+        self.assertEqual(wiz.lbl_step_badge.text(), "STEP 6 OF 6")
+        wiz._go_next()
+        self.assertTrue(ov.setup_wizard_completed)
+        self.assertEqual(ov.role_profile, "streamer")
+        self.assertEqual(sw.last_view_idx, 11)
+
+    def test_route_b_creator_5_steps(self):
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        wiz.rad_creator.setChecked(True)
+        wiz._show_route_step(0)
+        self.assertEqual(wiz.lbl_step_badge.text(), "STEP 1 OF 5")
+        for _ in range(4):
+            wiz._go_next()
+        self.assertEqual(wiz.lbl_step_badge.text(), "STEP 5 OF 5")
+        wiz._go_next()
+        self.assertEqual(ov.role_profile, "content_creator")
+        self.assertEqual(sw.last_view_idx, 10)
+
+    def test_route_c_director_chat_mod_4_steps(self):
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        wiz.rad_director.setChecked(True)
+        wiz.rad_sub_mod.setChecked(True)
+        wiz._show_route_step(0)
+        self.assertEqual(wiz.lbl_step_badge.text(), "STEP 1 OF 4")
+        wiz.txt_dir_mod_target.setText("@friendly_streamer")
+        for _ in range(3):
+            wiz._go_next()
+        self.assertEqual(wiz.lbl_step_badge.text(), "STEP 4 OF 4")
+        wiz._go_next()
+        self.assertEqual(ov.role_profile, "director")
+        self.assertEqual(ov.director_subrole, "chat_mod")
+        self.assertEqual(ov.twitch_channel, "friendly_streamer")
+        self.assertEqual(sw.last_view_idx, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -37,15 +37,20 @@ class MomentsLogger(QObject):
     def __init__(self, app_dir: str, parent=None):
         super().__init__(parent)
         self.app_dir = app_dir
-        os.makedirs(self.app_dir, exist_ok=True)
-        self.txt_path = os.path.join(self.app_dir, "recording_moments.txt")
-        self.json_path = os.path.join(self.app_dir, "recording_moments.json")
+        self.logs_dir = os.path.join(self.app_dir, "moments_logs")
+        os.makedirs(self.logs_dir, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        self.txt_path = os.path.join(self.logs_dir, f"moments_{stamp}.txt")
+        self.json_path = os.path.join(self.logs_dir, f"moments_{stamp}.json")
         self.session_start_ts: float = time.time()
 
     def reset_session(self):
-        """Resets the elapsed session clock (e.g., when a new recording starts)."""
+        """Starts a fresh timestamped moments log file and resets the elapsed session clock."""
         self.session_start_ts = time.time()
-        log_debug("MOMENTS", "Recording session clock reset.")
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        self.txt_path = os.path.join(self.logs_dir, f"moments_{stamp}.txt")
+        self.json_path = os.path.join(self.logs_dir, f"moments_{stamp}.json")
+        log_debug("MOMENTS", f"Started new session moments log: {self.txt_path}")
 
     def _format_elapsed(self, seconds: float) -> str:
         secs = max(0, int(seconds))

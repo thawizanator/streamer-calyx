@@ -1379,3 +1379,14 @@ class AutoClipTab(QWidget):
             for c in self.cards:
                 c.setEnabled(self.engine.enabled)
             self._on_master_enable_toggled(self.engine.enabled)
+
+    def set_role_profile(self, role_profile: str):
+        """Updates Auto-Clip & Clip Vault emphasis for Content Creator vs Streamer vs Director."""
+        role = (role_profile or "streamer").strip().lower()
+        unlocked = role in ("streamer", "content_creator", "hybrid")
+        self.set_streamer_mode(unlocked)
+        if hasattr(self, "btn_open_clip_vault") and self.btn_open_clip_vault:
+            if role == "content_creator":
+                self.btn_open_clip_vault.setText("🎬 Open Clip Vault & Editor Exports (Creator Studio)")
+            else:
+                self.btn_open_clip_vault.setText("🎬 Open Clip Vault & Editor Exports")

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QL
                              QComboBox, QPushButton, QSlider, QColorDialog, 
                              QMessageBox, QLineEdit, QTabWidget, QCheckBox, 
                              QGroupBox, QProgressBar, QDialog, QButtonGroup, 
-                             QStackedWidget, QFrame, QScrollArea, QSizePolicy)
+                             QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu)
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QKeySequence, QShortcut, QGuiApplication
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -319,6 +319,14 @@ class MainTab(QWidget):
         lay_mode = QVBoxLayout(grp_mode)
         lay_mode.setSpacing(6)
 
+        self.lbl_role_banner = QLabel("Active Profile: 🎙️ Live Streamer — Switch anytime using the top-left Role Pill.")
+        self.lbl_role_banner.setWordWrap(True)
+        self.lbl_role_banner.setStyleSheet(
+            "background-color: #27272a; color: #c084fc; font-size: 11px; "
+            "font-weight: bold; padding: 5px 8px; border-radius: 4px; border: 1px solid #9146ff;"
+        )
+        lay_mode.addWidget(self.lbl_role_banner)
+
         self.chk_streamer = QCheckBox("Streamer Mode (Live Broadcast Suite && In-Game Overlays)")
         self.chk_streamer.setStyleSheet("font-weight: bold; font-size: 13px;")
         self.chk_streamer.setToolTip("Toggle Streamer Mode: unlocks live broadcast overlays, transparent border HUDs, Remote Director, and Auto-Clip suites.")
@@ -372,8 +380,8 @@ class MainTab(QWidget):
         layout.addWidget(grp_hk)
 
         # Group 3: Content Creator Offline Moments Logger (Phase 9)
-        grp_moments = QGroupBox("📌 Offline Production && Recording Moments Logger")
-        lay_moments = QVBoxLayout(grp_moments)
+        self.grp_moments = QGroupBox("📌 Offline Production && Recording Moments Logger")
+        lay_moments = QVBoxLayout(self.grp_moments)
         lay_moments.setSpacing(6)
 
         self.lbl_moment_hk = QLabel("Moment Bookmark Hotkey: <b>Not Set</b>")
@@ -406,7 +414,7 @@ class MainTab(QWidget):
         row_mom_btns2.addWidget(self.btn_reset_moments_clock)
         lay_moments.addLayout(row_mom_btns2)
 
-        layout.addWidget(grp_moments)
+        layout.addWidget(self.grp_moments)
 
         layout.addStretch()
 
@@ -471,6 +479,36 @@ class MainTab(QWidget):
         is_streamer = getattr(self.main_win.overlay, "streamer_mode", False)
         if hasattr(self.main_win, "update_streamer_mode_state"):
             self.main_win.update_streamer_mode_state(is_streamer)
+
+    def set_role_profile(self, role_profile: str, director_subrole: str = "p2p"):
+        role = (role_profile or "streamer").strip().lower()
+        sub = (director_subrole or "p2p").strip().lower()
+        if hasattr(self, "grp_moments") and self.grp_moments:
+            self.grp_moments.setVisible(role != "director")
+        if hasattr(self, "chk_streamer"):
+            self.chk_streamer.blockSignals(True)
+            self.chk_streamer.setChecked(role in ("streamer", "hybrid"))
+            self.chk_streamer.blockSignals(False)
+        if hasattr(self, "chk_content_creator"):
+            self.chk_content_creator.blockSignals(True)
+            self.chk_content_creator.setChecked(role in ("streamer", "content_creator", "hybrid"))
+            self.chk_content_creator.blockSignals(False)
+        if hasattr(self, "lbl_role_banner"):
+            labels = {
+                "streamer": ("🎙️ Live Streamer", "#9146ff", "#c084fc"),
+                "content_creator": ("🎬 Content Creator (Offline)", "#10b981", "#34d399"),
+                "hybrid": ("⚡ Hybrid Mode (All Tools)", "#f59e0b", "#fbbf24"),
+            }
+            if role == "director":
+                sub_lbl = {"p2p": "🎛️ Director (P2P)", "lan": "🌐 Producer (LAN)", "chat_mod": "🛡️ Chat Mod"}.get(sub, "🎛️ Director")
+                txt, border, fg = sub_lbl, "#0284c7", "#38bdf8"
+            else:
+                txt, border, fg = labels.get(role, labels["streamer"])
+            self.lbl_role_banner.setText(f"Active Profile: {txt} — Switch anytime using the top-left Role Pill.")
+            self.lbl_role_banner.setStyleSheet(
+                f"background-color: #27272a; color: {fg}; font-size: 11px; "
+                f"font-weight: bold; padding: 5px 8px; border-radius: 4px; border: 1px solid {border};"
+            )
 
     def update_moment_hotkey_label(self):
         input_mgr = getattr(self.main_win.overlay, "input_manager", None)
@@ -905,7 +943,8 @@ class TwitchTab(QWidget):
         lay_acc.addWidget(self.lbl_status)
 
         channel_layout = QHBoxLayout()
-        channel_layout.addWidget(QLabel("Broadcaster Channel:"))
+        self.lbl_broadcaster_channel = QLabel("Broadcaster Channel:")
+        channel_layout.addWidget(self.lbl_broadcaster_channel)
         self.txt_channel = QLineEdit()
         self.txt_channel.setFixedWidth(180)
         self.txt_channel.setPlaceholderText("e.g. channel_name")
@@ -1227,6 +1266,14 @@ class TwitchTab(QWidget):
             self.btn_save.setText("✅ Saved!")
             QTimer.singleShot(1800, lambda: self.btn_save.setText("💾 Save Twitch Hotkeys") if hasattr(self, "btn_save") else None)
 
+    def set_role_profile(self, role_profile: str):
+        """Relabels Broadcaster Channel to Target Streamer's Channel in Director/Mod mode."""
+        if hasattr(self, "lbl_broadcaster_channel") and self.lbl_broadcaster_channel:
+            if (role_profile or "streamer").strip().lower() == "director":
+                self.lbl_broadcaster_channel.setText("🎯 Target Streamer's Channel:")
+            else:
+                self.lbl_broadcaster_channel.setText("Broadcaster Channel:")
+
 
 # ==============================================================================
 # TAB 5: SYSTEM TAB (Update checker, Auto-updater, Logs & Diagnostics)
@@ -1432,23 +1479,30 @@ class SystemTab(QWidget):
         row_jump = QHBoxLayout()
         btn_jump_logs = QPushButton("📑 Open Live Logs & Diagnostics Suite →")
         btn_jump_logs.setToolTip("Switch to the dedicated Logs & Diagnostics tab to inspect active logs, run audio diagnostics, or report bugs.")
-        btn_jump_logs.setStyleSheet("background-color: #27272a; color: #38bdf8; border: 1px solid #0284c7; padding: 6px 12px; border-radius: 4px; font-size: 11px; font-weight: bold;")
+        btn_jump_logs.setStyleSheet("QPushButton { background-color: #27272a; color: #38bdf8; border: 1px solid #0284c7; padding: 6px 12px; border-radius: 4px; font-size: 11px; font-weight: bold; }")
         btn_jump_logs.clicked.connect(lambda: self.main_win.set_view_index(12))
         row_jump.addWidget(btn_jump_logs)
 
         btn_jump_about = QPushButton("🌸 About Streamer Calyx →")
         btn_jump_about.setToolTip("View botanical lore, build specifications, and development ledger.")
-        btn_jump_about.setStyleSheet("background-color: #27272a; color: #efeff1; border: 1px solid #3f3f46; padding: 6px 12px; border-radius: 4px; font-size: 11px;")
+        btn_jump_about.setStyleSheet("QPushButton { background-color: #27272a; color: #efeff1; border: 1px solid #3f3f46; padding: 6px 12px; border-radius: 4px; font-size: 11px; }")
         btn_jump_about.clicked.connect(lambda: self.main_win.set_view_index(13))
         row_jump.addWidget(btn_jump_about)
+        lay_beta.addLayout(row_jump)
 
+        row_jump2 = QHBoxLayout()
         btn_rerun_wizard = QPushButton("🚀 Re-run Setup Wizard")
         btn_rerun_wizard.setToolTip("Launch the interactive onboarding wizard to re-configure broadcast mode, monitor, audio, and OBS/SLOBS.")
-        btn_rerun_wizard.setStyleSheet("background-color: #9146ff; color: #ffffff; border: none; padding: 6px 12px; border-radius: 4px; font-size: 11px; font-weight: bold;")
+        btn_rerun_wizard.setStyleSheet("QPushButton { background-color: #9146ff; color: #ffffff; border: none; padding: 6px 12px; border-radius: 4px; font-size: 11px; font-weight: bold; }")
         btn_rerun_wizard.clicked.connect(lambda: SetupWizardDialog(self.main_win).exec())
-        row_jump.addWidget(btn_rerun_wizard)
+        row_jump2.addWidget(btn_rerun_wizard)
 
-        lay_beta.addLayout(row_jump)
+        self.btn_toggle_hidden_tabs = QPushButton("🔓 Unlock All Tabs")
+        self.btn_toggle_hidden_tabs.setToolTip("Temporarily show all role-hidden tabs without changing your active role profile.")
+        self.btn_toggle_hidden_tabs.setStyleSheet("QPushButton { background-color: #27272a; color: #efeff1; border: 1px solid #3f3f46; padding: 6px 12px; border-radius: 4px; font-size: 11px; }")
+        self.btn_toggle_hidden_tabs.clicked.connect(self._toggle_unlock_all_tabs)
+        row_jump2.addWidget(self.btn_toggle_hidden_tabs)
+        lay_beta.addLayout(row_jump2)
 
         layout.addWidget(grp_beta)
 
@@ -1458,6 +1512,22 @@ class SystemTab(QWidget):
 
         # Trigger passive update check on tab creation
         self.check_updates_silently()
+
+    def _toggle_unlock_all_tabs(self):
+        ov = getattr(self.main_win, "overlay", None)
+        if not ov:
+            return
+        cur = list(getattr(ov, "unlocked_tab_overrides", []) or [])
+        if cur:
+            ov.unlocked_tab_overrides = []
+            self.btn_toggle_hidden_tabs.setText("🔓 Unlock All Tabs")
+        else:
+            ov.unlocked_tab_overrides = list(PAGE_TITLES.keys())
+            self.btn_toggle_hidden_tabs.setText("🔒 Restore Role Hiding")
+        if hasattr(ov, "save_settings"):
+            ov.save_settings()
+        if hasattr(self.main_win, "update_role_profile_state"):
+            self.main_win.update_role_profile_state()
 
     def on_theme_selection_changed(self, idx):
         val = self.combo_theme.currentData()
@@ -1934,13 +2004,18 @@ class SettingsWindow(QWidget):
         sidebar_layout.setContentsMargins(10, 12, 10, 12)
         sidebar_layout.setSpacing(4)
 
-        # App Brand Header
+        # App Brand Header + 1-Click Role Switcher Pill
         lbl_brand = QLabel("<b>Streamer Calyx</b>")
         lbl_brand.setObjectName("sidebarBrand")
-        lbl_sub = QLabel("Streamer Control Hub")
-        lbl_sub.setObjectName("sidebarSub")
         sidebar_layout.addWidget(lbl_brand)
-        sidebar_layout.addWidget(lbl_sub)
+
+        self.role_menu = self._build_role_menu()
+        self.btn_role_pill = QPushButton("🎙️ Streamer ▾")
+        self.btn_role_pill.setObjectName("btnRolePill")
+        self.btn_role_pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_role_pill.setToolTip("Switch your active Role Profile (Live Streamer, Content Creator, Director/Mod, or Hybrid)")
+        self.btn_role_pill.setMenu(self.role_menu)
+        sidebar_layout.addWidget(self.btn_role_pill)
         sidebar_layout.addSpacing(4)
 
         # Scrollable category container so all 15+ tabs remain accessible on compact screens
@@ -2030,6 +2105,15 @@ class SettingsWindow(QWidget):
         self.btn_toggle_sidebar.setFixedSize(28, 28)
         self.btn_toggle_sidebar.clicked.connect(self.toggle_sidebar)
         header_row.addWidget(self.btn_toggle_sidebar)
+
+        self.btn_role_pill_compact = QPushButton("🎙️▾")
+        self.btn_role_pill_compact.setObjectName("btnRolePillCompact")
+        self.btn_role_pill_compact.setFixedSize(40, 28)
+        self.btn_role_pill_compact.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_role_pill_compact.setToolTip("Switch Role Profile")
+        self.btn_role_pill_compact.setMenu(self.role_menu)
+        self.btn_role_pill_compact.setVisible(False)
+        header_row.addWidget(self.btn_role_pill_compact)
 
         self.lbl_page_title = QLabel("🏠  Main & Streaming Mode")
         self.lbl_page_title.setObjectName("contentHeaderLabel")
@@ -2210,11 +2294,9 @@ class SettingsWindow(QWidget):
         # Apply initial theme
         self.refresh_theme()
 
-        # Initialize Streamer Mode gating state
-        self.update_streamer_mode_state(getattr(self.overlay, "streamer_mode", False))
-
-        # Default to Launchpad (Page 0 in Mission Control)
-        self.set_view_index(11)
+        # Initialize Role Profile gating & land on role's home view
+        self.update_role_profile_state()
+        self.set_view_index(self.get_role_home_index())
 
     def _toggle_sidebar_category(self, cat_id: str):
         box = self._cat_containers.get(cat_id)
@@ -2381,11 +2463,132 @@ class SettingsWindow(QWidget):
                 }}
             """)
 
+    def _build_role_menu(self) -> QMenu:
+        menu = QMenu(self)
+        act_streamer = menu.addAction("🎙️ Live Streamer")
+        act_streamer.setCheckable(True)
+        act_streamer.triggered.connect(lambda: self._switch_role_from_pill("streamer"))
+
+        act_creator = menu.addAction("🎬 Content Creator (Offline)")
+        act_creator.setCheckable(True)
+        act_creator.triggered.connect(lambda: self._switch_role_from_pill("content_creator"))
+
+        sub_dir = menu.addMenu("🎛️ Director / Producer / Mod")
+        act_p2p = sub_dir.addAction("☁️ Remote Director (Internet P2P)")
+        act_p2p.setCheckable(True)
+        act_p2p.triggered.connect(lambda: self._switch_role_from_pill("director", "p2p"))
+        act_lan = sub_dir.addAction("🌐 Studio Producer (Local LAN)")
+        act_lan.setCheckable(True)
+        act_lan.triggered.connect(lambda: self._switch_role_from_pill("director", "lan"))
+        act_mod = sub_dir.addAction("🛡️ Chat Moderator Only")
+        act_mod.setCheckable(True)
+        act_mod.triggered.connect(lambda: self._switch_role_from_pill("director", "chat_mod"))
+
+        act_hybrid = menu.addAction("⚡ Hybrid (All Tools Unlocked)")
+        act_hybrid.setCheckable(True)
+        act_hybrid.triggered.connect(lambda: self._switch_role_from_pill("hybrid"))
+
+        self._role_menu_actions = {
+            "streamer": act_streamer,
+            "content_creator": act_creator,
+            "director:p2p": act_p2p,
+            "director:lan": act_lan,
+            "director:chat_mod": act_mod,
+            "hybrid": act_hybrid,
+        }
+        self._role_dir_submenu = sub_dir
+
+        menu.addSeparator()
+        act_wiz = menu.addAction("🚀 Re-run Setup Wizard...")
+        act_wiz.triggered.connect(lambda: SetupWizardDialog(self).exec())
+        return menu
+
+    def _switch_role_from_pill(self, role_profile: str, director_subrole: str | None = None):
+        if self.overlay and hasattr(self.overlay, "set_role_profile"):
+            self.overlay.set_role_profile(role_profile, director_subrole)
+        else:
+            if self.overlay:
+                self.overlay.role_profile = role_profile
+                if director_subrole is not None:
+                    self.overlay.director_subrole = director_subrole
+            self.update_role_profile_state()
+
+    def _update_role_pill_ui(self, role_profile: str, director_subrole: str):
+        role = (role_profile or "streamer").strip().lower()
+        sub = (director_subrole or "p2p").strip().lower()
+        if role == "content_creator":
+            text, compact, accent = "🎬 Creator ▾", "🎬▾", "#10b981"
+        elif role == "hybrid":
+            text, compact, accent = "⚡ Hybrid Mode ▾", "⚡▾", "#f59e0b"
+        elif role == "director":
+            if sub == "lan":
+                text, compact, accent = "🌐 Producer (LAN) ▾", "🌐▾", "#0284c7"
+            elif sub == "chat_mod":
+                text, compact, accent = "🛡️ Chat Mod ▾", "🛡️▾", "#0284c7"
+            else:
+                text, compact, accent = "🎛️ Director (P2P) ▾", "🎛️▾", "#0284c7"
+        else:
+            text, compact, accent = "🎙️ Streamer ▾", "🎙️▾", "#9146ff"
+
+        pill_style = (
+            f"QPushButton {{ background-color: rgba(39, 39, 42, 0.85); color: #efeff1; "
+            f"border: 1px solid {accent}; border-radius: 12px; padding: 3px 10px; "
+            f"font-size: 11px; font-weight: bold; text-align: left; }}"
+            f"QPushButton:hover {{ border-color: #ffffff; }}"
+            f"QPushButton::menu-indicator {{ image: none; width: 0px; }}"
+        )
+        if hasattr(self, "btn_role_pill") and self.btn_role_pill:
+            self.btn_role_pill.setText(text)
+            self.btn_role_pill.setStyleSheet(pill_style)
+        if hasattr(self, "btn_role_pill_compact") and self.btn_role_pill_compact:
+            self.btn_role_pill_compact.setText(compact)
+            self.btn_role_pill_compact.setStyleSheet(pill_style)
+
+        active_key = f"director:{sub}" if role == "director" else role
+        for key, act in getattr(self, "_role_menu_actions", {}).items():
+            act.setChecked(key == active_key)
+        if hasattr(self, "_role_dir_submenu") and self._role_dir_submenu:
+            self._role_dir_submenu.setTitle(
+                "✓ 🎛️ Director / Producer / Mod" if role == "director" else "🎛️ Director / Producer / Mod"
+            )
+
+    def _get_visible_pages_for_role(self) -> set[int]:
+        role = getattr(self.overlay, "role_profile", "streamer") if self.overlay else "streamer"
+        sub = getattr(self.overlay, "director_subrole", "p2p") if self.overlay else "p2p"
+        overrides = set(getattr(self.overlay, "unlocked_tab_overrides", []) or [])
+        base_system = {0, 14, 1, 8, 16, 4, 12, 17, 13}
+        if role in ("streamer", "hybrid"):
+            visible = set(PAGE_TITLES.keys())
+        elif role == "content_creator":
+            visible = base_system | {2, 9, 10, 5}
+        elif role == "director":
+            if sub == "chat_mod":
+                visible = base_system | {3}
+            else:
+                visible = base_system | {9, 3, 7}
+        else:
+            visible = set(PAGE_TITLES.keys())
+        return visible | overrides
+
+    def get_role_home_index(self) -> int:
+        role = getattr(self.overlay, "role_profile", "streamer") if self.overlay else "streamer"
+        sub = getattr(self.overlay, "director_subrole", "p2p") if self.overlay else "p2p"
+        if role in ("streamer", "hybrid"):
+            return 11
+        if role == "content_creator":
+            ac = getattr(self.overlay, "auto_clip_engine", None)
+            return 10 if (ac and getattr(ac, "enabled", False)) else 0
+        if role == "director":
+            return 3 if sub == "chat_mod" else 7
+        return 0
+
+    def is_page_visible_for_role(self, idx: int) -> bool:
+        if idx in getattr(self, "_dynamic_page_titles", {}):
+            return True
+        return idx in self._get_visible_pages_for_role()
+
     def set_view_index(self, idx):
-        is_streamer = getattr(self.overlay, "streamer_mode", False)
-        is_creator = getattr(self.overlay, "content_creator_mode", False)
-        if idx == 10 and not (is_streamer or is_creator):
-            # Auto-Clip & Stream Markers is locked when both Streamer Mode and Content Creator Mode are disabled
+        if idx not in self._dynamic_page_titles and idx not in self._get_visible_pages_for_role():
             return
         if 0 <= idx < self.stacked_pages.count():
             self.stacked_pages.setCurrentIndex(idx)
@@ -2396,6 +2599,11 @@ class SettingsWindow(QWidget):
             self.lbl_page_title.setText(title)
             if idx == 8 and hasattr(self, "tab_hotkeys"):
                 self.tab_hotkeys.populate_table()
+                if hasattr(self.tab_hotkeys, "set_role_profile"):
+                    self.tab_hotkeys.set_role_profile(
+                        getattr(self.overlay, "role_profile", "streamer"),
+                        getattr(self.overlay, "director_subrole", "p2p"),
+                    )
             if hasattr(self, "combo_collapsed_nav") and self.combo_collapsed_nav:
                 c_idx = self.combo_collapsed_nav.findData(idx)
                 if c_idx >= 0 and self.combo_collapsed_nav.currentIndex() != c_idx:
@@ -2403,48 +2611,81 @@ class SettingsWindow(QWidget):
                     self.combo_collapsed_nav.setCurrentIndex(c_idx)
                     self.combo_collapsed_nav.blockSignals(False)
 
+    def update_role_profile_state(self):
+        """Applies the active role_profile across sidebar nav buttons, categories, collapsed dropdown, and sub-tabs."""
+        role = getattr(self.overlay, "role_profile", "streamer") if self.overlay else "streamer"
+        sub = getattr(self.overlay, "director_subrole", "p2p") if self.overlay else "p2p"
+        self._update_role_pill_ui(role, sub)
+
+        visible_pages = self._get_visible_pages_for_role()
+
+        # Propagate role to sub-tabs
+        if hasattr(self, "tab_main") and hasattr(self.tab_main, "set_role_profile"):
+            self.tab_main.set_role_profile(role, sub)
+        if hasattr(self, "tab_audio") and hasattr(self.tab_audio, "set_role_profile"):
+            self.tab_audio.set_role_profile(role)
+        if hasattr(self, "tab_autoclip") and hasattr(self.tab_autoclip, "set_role_profile"):
+            self.tab_autoclip.set_role_profile(role)
+        if hasattr(self, "tab_twitch") and hasattr(self.tab_twitch, "set_role_profile"):
+            self.tab_twitch.set_role_profile(role)
+        if hasattr(self, "tab_director") and hasattr(self.tab_director, "set_role_profile"):
+            self.tab_director.set_role_profile(role, sub)
+        if hasattr(self, "tab_hotkeys") and hasattr(self.tab_hotkeys, "set_role_profile"):
+            self.tab_hotkeys.set_role_profile(role, sub)
+
+        # Show/hide core sidebar nav buttons
+        for p_idx in PAGE_TITLES.keys():
+            btn = self.nav_button_group.button(p_idx)
+            if btn:
+                btn.setVisible(p_idx in visible_pages)
+                btn.setEnabled(True)
+
+        # Clean up empty category headers in sidebar
+        for cat_id, cat_box in self._cat_containers.items():
+            hdr_info = self._cat_headers.get(cat_id)
+            if not hdr_info:
+                continue
+            hdr_btn, _ = hdr_info
+            lay = cat_box.layout()
+            any_visible = False
+            if lay:
+                for i in range(lay.count()):
+                    w = lay.itemAt(i).widget()
+                    if w is not None and not w.isHidden():
+                        any_visible = True
+                        break
+            hdr_btn.setVisible(any_visible)
+            cat_box.setVisible(any_visible and (cat_id not in self._collapsed_categories))
+
+        # Rebuild collapsed dropdown 1:1 with visible items
+        self._rebuild_collapsed_nav_combo()
+
+        # Safe active-page redirect if current view is now hidden
+        cur_idx = self.stacked_pages.currentIndex() if hasattr(self, "stacked_pages") else 0
+        if not self.is_page_visible_for_role(cur_idx):
+            self.set_view_index(self.get_role_home_index())
+
+        # Sync SystemTab override button label
+        if hasattr(self, "tab_system") and hasattr(self.tab_system, "btn_toggle_hidden_tabs"):
+            has_overrides = bool(getattr(self.overlay, "unlocked_tab_overrides", []))
+            self.tab_system.btn_toggle_hidden_tabs.setText(
+                "🔒 Restore Role Hiding" if has_overrides else "🔓 Unlock All Tabs"
+            )
+
     def update_streamer_mode_state(self, is_streamer_mode: bool):
-        """Updates UI tabs, buttons, and dropdown entries based on Streamer / Content Creator Mode status."""
-        is_active = bool(is_streamer_mode)
-        is_creator = bool(getattr(self.overlay, "content_creator_mode", False))
-        autoclip_unlocked = is_active or is_creator
-
-        # Propagate to DirectorTab
-        if hasattr(self, "tab_director") and self.tab_director:
-            self.tab_director.set_streamer_mode(is_active)
-
-        # Propagate to AutoClipTab
-        if hasattr(self, "tab_autoclip") and self.tab_autoclip:
-            self.tab_autoclip.set_streamer_mode(autoclip_unlocked)
-
-        # Update Auto-Clip sidebar navigation button
-        if hasattr(self, "btn_nav_autoclip") and self.btn_nav_autoclip:
-            self.btn_nav_autoclip.setEnabled(autoclip_unlocked)
-            if autoclip_unlocked:
-                self.btn_nav_autoclip.setText("🎙️  Auto-Clip/Markers")
-                self.btn_nav_autoclip.setToolTip("")
+        """Legacy entry point: syncs role_profile when MainTab checkboxes change."""
+        if self.overlay:
+            is_active = bool(is_streamer_mode)
+            is_creator = bool(getattr(self.overlay, "content_creator_mode", False))
+            if is_active:
+                self.overlay.role_profile = "hybrid" if getattr(self.overlay, "role_profile", "") == "hybrid" else "streamer"
+            elif is_creator:
+                self.overlay.role_profile = "content_creator"
             else:
-                self.btn_nav_autoclip.setText("🎙️  Auto-Clip/Markers 🔒")
-                self.btn_nav_autoclip.setToolTip("Locked: Requires Streamer Mode or Content Creator Mode to be enabled in Main settings.")
-
-        # If currently on Auto-Clip tab and both modes are toggled off, bounce back to MainTab
-        if not autoclip_unlocked and self.stacked_pages.currentIndex() == 10:
-            self.set_view_index(0)
-
-        # Update collapsed combo box
-        if hasattr(self, "combo_collapsed_nav") and self.combo_collapsed_nav:
-            c_idx = self.combo_collapsed_nav.findData(10)
-            if c_idx >= 0:
-                model = self.combo_collapsed_nav.model()
-                item = model.item(c_idx) if hasattr(model, "item") else None
-                if autoclip_unlocked:
-                    self.combo_collapsed_nav.setItemText(c_idx, f"   {PAGE_TITLES.get(10, '🎙️  Auto-Clip & Stream Markers')}")
-                    if item:
-                        item.setEnabled(True)
-                else:
-                    self.combo_collapsed_nav.setItemText(c_idx, "   🎙️  Auto-Clip/Markers 🔒 (Locked)")
-                    if item:
-                        item.setEnabled(False)
+                self.overlay.role_profile = "director"
+            if hasattr(self.overlay, "apply_role_daemons"):
+                self.overlay.apply_role_daemons()
+        self.update_role_profile_state()
 
     def toggle_sidebar(self):
         self.is_sidebar_collapsed = not self.is_sidebar_collapsed
@@ -2460,6 +2701,8 @@ class SettingsWindow(QWidget):
             self.divider.hide()
             self.btn_toggle_sidebar.setText("▶")
             self.btn_toggle_sidebar.setToolTip("Expand sidebar navigation (Ctrl+B)")
+            if hasattr(self, "btn_role_pill_compact"):
+                self.btn_role_pill_compact.setVisible(True)
             self.combo_collapsed_nav.setVisible(True)
             self.lbl_page_title.setVisible(False)
             idx = self.stacked_pages.currentIndex()
@@ -2476,6 +2719,8 @@ class SettingsWindow(QWidget):
             self.divider.show()
             self.btn_toggle_sidebar.setText("◀")
             self.btn_toggle_sidebar.setToolTip("Collapse sidebar navigation (Ctrl+B)")
+            if hasattr(self, "btn_role_pill_compact"):
+                self.btn_role_pill_compact.setVisible(False)
             self.combo_collapsed_nav.setVisible(False)
             self.lbl_page_title.setVisible(True)
             self.setMinimumSize(740, 500)
@@ -2603,21 +2848,25 @@ class SettingsWindow(QWidget):
         self.combo_collapsed_nav.blockSignals(True)
         self.combo_collapsed_nav.clear()
         nav_model = self.combo_collapsed_nav.model()
+        visible_pages = self._get_visible_pages_for_role()
         dyn_by_cat = {}
         for pinfo in getattr(self, "_dynamic_plugins", {}).values():
             dyn_by_cat.setdefault(pinfo.get("cat_id", "plugins"), []).append(pinfo)
 
         for cat_id, cat_label, items in SIDEBAR_CATEGORIES:
+            vis_items = [(p_idx, PAGE_TITLES[p_idx]) for p_idx, _, _ in items if p_idx in PAGE_TITLES and p_idx in visible_pages]
+            vis_dyn = dyn_by_cat.get(cat_id, [])
+            if not vis_items and not vis_dyn:
+                continue
             self.combo_collapsed_nav.addItem(f"── {cat_label} ──", None)
             hdr_row_idx = self.combo_collapsed_nav.count() - 1
             if hasattr(nav_model, "item"):
                 hdr_item = nav_model.item(hdr_row_idx)
                 if hdr_item:
                     hdr_item.setFlags(Qt.ItemFlag.NoItemFlags)
-            for p_idx, _, _ in items:
-                if p_idx in PAGE_TITLES:
-                    self.combo_collapsed_nav.addItem(f"   {PAGE_TITLES[p_idx]}", p_idx)
-            for pinfo in dyn_by_cat.get(cat_id, []):
+            for p_idx, p_title in vis_items:
+                self.combo_collapsed_nav.addItem(f"   {p_title}", p_idx)
+            for pinfo in vis_dyn:
                 self.combo_collapsed_nav.addItem(f"   {pinfo.get('title', '')}", pinfo["page_idx"])
 
         sel = self.combo_collapsed_nav.findData(cur_idx)

@@ -88,7 +88,11 @@ class AutoClipEngine(QObject):
         super().__init__(parent)
         self.app_dir = app_dir or os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx")
         os.makedirs(self.app_dir, exist_ok=True)
-        self.log_file_path = os.path.join(self.app_dir, "cooldown_clips.txt")
+        self.logs_dir = os.path.join(self.app_dir, "clip_logs")
+        os.makedirs(self.logs_dir, exist_ok=True)
+        self.log_file_path = os.path.join(
+            self.logs_dir, f"stream_clips_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.txt"
+        )
         self.history_file_path = os.path.join(self.app_dir, "reaction_history.json")
 
         # Engine Settings
@@ -817,6 +821,20 @@ class AutoClipEngine(QObject):
         if hrs > 0:
             return f"{hrs:02d}:{mins:02d}:{secs:02d}"
         return f"{mins:02d}:{secs:02d}"
+
+    def start_new_session_log(self, label: str = ""):
+        """Creates a fresh timestamped clip/marker log file for the new live stream or recording session."""
+        import time as _t
+        now_ts = _t.time()
+        last_ts = getattr(self, "_last_session_rotate_ts", 0.0)
+        if now_ts - last_ts < 10.0 and not os.path.exists(self.log_file_path):
+            return
+        self._last_session_rotate_ts = now_ts
+        os.makedirs(self.logs_dir, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        suffix = f"_{label.strip()}" if label and label.strip() else ""
+        self.log_file_path = os.path.join(self.logs_dir, f"stream_clips_{stamp}{suffix}.txt")
+        log_debug("AUTOCLIP", f"Started new session clip log: {self.log_file_path}")
 
     def _log_clip_to_file(self, line: str):
         """Appends a clip entry with timestamp and 40/20 window to cooldown_clips.txt."""

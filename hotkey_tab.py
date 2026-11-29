@@ -661,6 +661,8 @@ class HotkeysTab(QWidget):
         self.input_mgr = getattr(self.overlay, "input_manager", None)
         self._active_slot = 0
         self.cards = {}  # action_id -> HotkeyCardWidget
+        self._role_profile = "streamer"
+        self._director_subrole = "p2p"
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -882,12 +884,54 @@ class HotkeysTab(QWidget):
         self.cards_layout.addStretch()
         self._on_filter_changed(self.combo_filter.currentText())
 
+    def _is_action_visible_for_role(self, action_id: str) -> bool:
+        role = getattr(self, "_role_profile", "streamer")
+        sub = getattr(self, "_director_subrole", "p2p")
+        if role in ("streamer", "hybrid"):
+            return True
+        if role == "content_creator":
+            return (
+                action_id in ("primary_overlay", "moment_bookmark", "soundboard_stop_all")
+                or action_id.startswith("chronos_")
+            )
+        if role == "director":
+            if sub == "chat_mod":
+                return action_id.startswith("macro_")
+            return (
+                action_id.startswith("macro_")
+                or action_id.startswith("director_")
+                or action_id == "soundboard_stop_all"
+            )
+        return True
+
+    def set_role_profile(self, role_profile: str, director_subrole: str = "p2p"):
+        """Filters visible hotkey cards and filter dropdown categories to match the active role."""
+        self._role_profile = (role_profile or "streamer").strip().lower()
+        self._director_subrole = (director_subrole or "p2p").strip().lower()
+
+        if self.cards and hasattr(self, "combo_filter"):
+            visible_cats = []
+            for card in self.cards.values():
+                if self._is_action_visible_for_role(card.action_id):
+                    cat = card.action_def.get("category", "")
+                    if cat and cat not in visible_cats:
+                        visible_cats.append(cat)
+            cur = self.combo_filter.currentText()
+            self.combo_filter.blockSignals(True)
+            self.combo_filter.clear()
+            self.combo_filter.addItem("All Categories")
+            for cat in visible_cats:
+                self.combo_filter.addItem(cat)
+            idx = self.combo_filter.findText(cur)
+            self.combo_filter.setCurrentIndex(idx if idx >= 0 else 0)
+            self.combo_filter.blockSignals(False)
+            self._on_filter_changed(self.combo_filter.currentText())
+
     def _on_filter_changed(self, cat_text):
         for act_id, card in self.cards.items():
-            if cat_text == "All Categories" or card.action_def["category"] == cat_text:
-                card.setVisible(True)
-            else:
-                card.setVisible(False)
+            role_ok = self._is_action_visible_for_role(act_id)
+            cat_ok = (cat_text == "All Categories" or card.action_def["category"] == cat_text)
+            card.setVisible(role_ok and cat_ok)
 
     def set_all_expanded(self, expanded):
         for card in self.cards.values():

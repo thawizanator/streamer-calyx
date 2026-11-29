@@ -21,7 +21,7 @@ SAMPLE_TRIVIA = [
 
 SAMPLE_SOCIALS = [
     {"q": "Welcome to the stream!", "a": "Enjoying the broadcast? Make sure to drop a follow to be notified when we go live!"},
-    {"q": "Join our Community Discord!", "a": "discord.gg/thawizanator - Hang out with us off-stream!"},
+    {"q": "Join our Community Discord!", "a": "https://discord.gg/YS6DRbpMpS - Hang out with us off-stream!"},
     {"q": "Stream Schedule", "a": "Live every Monday, Wednesday, & Friday at 7 PM EST!"},
     {"q": "Chat Rules", "a": "Be respectful to others, no self-promo, and have fun!"}
 ]
@@ -331,3 +331,110 @@ class CyclerEngine(QObject):
         self.seconds_remaining = self.interval_seconds
         self.items_changed.emit()
         self._publish_current_state()
+
+
+def build_creator_social_items(overlay) -> list:
+    """Builds personalized Rotating Text social slides from linked accounts & creator_socials."""
+    items = [
+        {"q": "Welcome to the stream!", "a": "Enjoying the broadcast? Drop a follow to be notified when we go live!"}
+    ]
+    if not overlay:
+        return items
+
+    socials = getattr(overlay, "creator_socials", {}) or {}
+    gw = getattr(overlay, "platform_gateway", None)
+
+    tw = (getattr(overlay, "twitch_channel", "") or getattr(overlay, "twitch_login", "") or "").strip().lstrip("@")
+    if tw:
+        items.append({"q": "Follow on Twitch!", "a": f"twitch.tv/{tw}"})
+
+    yt_handle = (socials.get("youtube_handle") or (getattr(gw, "yt_channel_title", "") if gw else "") or "").strip()
+    if yt_handle:
+        yt_disp = yt_handle if yt_handle.startswith("@") or "youtube.com" in yt_handle.lower() else f"@{yt_handle}"
+        items.append({"q": "Subscribe on YouTube!", "a": yt_disp})
+
+    kick_slug = (socials.get("kick_slug") or (getattr(gw, "kick_channel_slug", "") if gw else "") or "").strip().lstrip("@")
+    if kick_slug:
+        items.append({"q": "Watch on Kick!", "a": f"kick.com/{kick_slug}"})
+
+    disc = (socials.get("discord_invite") or "").strip()
+    if disc:
+        items.append({"q": "Join our Discord!", "a": disc})
+
+    tiktok = (socials.get("tiktok_handle") or "").strip()
+    if tiktok:
+        tk_disp = tiktok if tiktok.startswith("@") or "tiktok.com" in tiktok.lower() else f"@{tiktok}"
+        items.append({"q": "Watch Shorts on TikTok!", "a": tk_disp})
+
+    x_handle = (socials.get("x_handle") or "").strip()
+    if x_handle:
+        x_disp = x_handle if x_handle.startswith("@") or "x.com" in x_handle.lower() else f"@{x_handle}"
+        items.append({"q": "Follow on X!", "a": x_disp})
+
+    bsky = (socials.get("bluesky_handle") or "").strip()
+    if bsky:
+        bs_disp = bsky if bsky.startswith("@") or "bsky.app" in bsky.lower() else f"@{bsky}"
+        items.append({"q": "Follow on Bluesky!", "a": bs_disp})
+
+    return items
+
+
+def seed_creator_socials(overlay, force: bool = False) -> bool:
+    """
+    Seeds CyclerEngine items and DirectorTab.stream_url from linked accounts & creator_socials.
+    Returns True if CyclerEngine items or stream_url were updated.
+    """
+    if not overlay:
+        return False
+
+    updated = False
+    socials = getattr(overlay, "creator_socials", {}) or {}
+    gw = getattr(overlay, "platform_gateway", None)
+
+    tw = (getattr(overlay, "twitch_channel", "") or getattr(overlay, "twitch_login", "") or "").strip().lstrip("@")
+    kick_slug = (socials.get("kick_slug") or (getattr(gw, "kick_channel_slug", "") if gw else "") or "").strip().lstrip("@")
+    yt_handle = (socials.get("youtube_handle") or (getattr(gw, "yt_channel_title", "") if gw else "") or "").strip()
+
+    derived_url = ""
+    if tw:
+        derived_url = f"https://twitch.tv/{tw}"
+    elif kick_slug:
+        derived_url = f"https://kick.com/{kick_slug}"
+    elif yt_handle:
+        handle_clean = yt_handle if yt_handle.startswith("@") else f"@{yt_handle}"
+        derived_url = f"https://youtube.com/{handle_clean}"
+
+    # Update DirectorTab.stream_url if blank or legacy default
+    sw = getattr(overlay, "settings_window", None)
+    td = getattr(sw, "tab_director", None) if sw else None
+    if derived_url and td is not None:
+        cur_url = (getattr(td, "stream_url", "") or "").strip()
+        if not cur_url or "thawizanator" in cur_url.lower():
+            td.stream_url = derived_url
+            updated = True
+    if derived_url and isinstance(getattr(overlay, "director_settings", None), dict):
+        cur_ds_url = (overlay.director_settings.get("stream_url") or "").strip()
+        if not cur_ds_url or "thawizanator" in cur_ds_url.lower():
+            overlay.director_settings["stream_url"] = derived_url
+            updated = True
+
+    # Seed CyclerEngine if empty, factory defaults, or force=True
+    eng = getattr(overlay, "cycler_engine", None)
+    if eng is not None:
+        cur_items = getattr(eng, "items", []) or []
+        is_factory = (
+            not cur_items
+            or cur_items == SAMPLE_TRIVIA
+            or cur_items == SAMPLE_SOCIALS
+        )
+        new_items = build_creator_social_items(overlay)
+        if len(new_items) > 1 and (force or is_factory):
+            eng.items = new_items
+            eng.current_index = 0
+            eng.subphase = "QUESTION"
+            eng.seconds_remaining = eng.interval_seconds
+            eng.items_changed.emit()
+            eng._publish_current_state()
+            updated = True
+
+    return updated

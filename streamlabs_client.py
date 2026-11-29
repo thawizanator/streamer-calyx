@@ -67,6 +67,7 @@ class StreamlabsClient(QObject):
         self._ws_unavailable_logged = False
 
         # Watchdog timer to auto-reconnect if connection drops
+        self._watchdog_paused = False
         self._watchdog = QTimer(self)
         self._watchdog.setInterval(3000)
         self._watchdog.timeout.connect(self._check_watchdog)
@@ -155,6 +156,20 @@ class StreamlabsClient(QObject):
             "port": self._remote_port,
             "token": self._remote_token,
         }
+
+    def pause_watchdog(self):
+        """Suspends the 3s reconnect watchdog (e.g., for Chat Mod or offline roles)."""
+        self._watchdog_paused = True
+        if hasattr(self, "_watchdog") and self._watchdog:
+            self._watchdog.stop()
+        if self._is_connected or self._running:
+            self.disconnect_client()
+
+    def resume_watchdog(self):
+        """Resumes the 3s reconnect watchdog."""
+        self._watchdog_paused = False
+        if hasattr(self, "_watchdog") and self._watchdog and not self._watchdog.isActive():
+            self._watchdog.start()
 
     def is_connected(self) -> bool:
         return self._is_connected

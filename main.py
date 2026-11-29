@@ -539,19 +539,30 @@ class RedBorderOverlay(QMainWindow):
         if slobs_cli:
             slobs_cli.scene_switched.connect(lambda _id, name: self.ifttt_engine.fire_trigger("scene_switched", name))
             if hasattr(slobs_cli, "streaming_status_changed"):
-                slobs_cli.streaming_status_changed.connect(
-                    lambda st: self.ifttt_engine.fire_trigger("stream_started" if str(st).lower() == "live" else "stream_ended")
-                    if str(st).lower() in ("live", "offline", "ended") else None
-                )
+                def _on_slobs_stream_state(st):
+                    s = str(st).lower()
+                    if s == "live":
+                        if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "start_new_session_log"):
+                            self.auto_clip_engine.start_new_session_log("live")
+                        if hasattr(self, "moments_logger") and self.moments_logger:
+                            self.moments_logger.reset_session()
+                        self.ifttt_engine.fire_trigger("stream_started")
+                    elif s in ("offline", "ended"):
+                        self.ifttt_engine.fire_trigger("stream_ended")
+                slobs_cli.streaming_status_changed.connect(_on_slobs_stream_state)
             if hasattr(slobs_cli, "recording_status_changed"):
-                slobs_cli.recording_status_changed.connect(
-                    lambda st: self.ifttt_engine.fire_trigger("recording_started")
-                    if str(st).lower() == "recording" else None
-                )
+                def _on_slobs_rec_state(st):
+                    if str(st).lower() == "recording":
+                        if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "start_new_session_log"):
+                            self.auto_clip_engine.start_new_session_log("rec")
+                        if hasattr(self, "moments_logger") and self.moments_logger:
+                            self.moments_logger.reset_session()
+                        self.ifttt_engine.fire_trigger("recording_started")
+                slobs_cli.recording_status_changed.connect(_on_slobs_rec_state)
         self.input_manager = InputManager(overlay=self, parent=self)
         self.input_manager.trigger_action.connect(self._handle_input_action)
         self.load_settings()
-        if self.twitch_token and self.twitch_user_id:
+        if self.twitch_token and self.twitch_user_id and getattr(self, "role_profile", "streamer") != "content_creator":
             QTimer.singleShot(1500, self.start_twitch_eventsub)
 
         # Install UI action telemetry event filter on application
@@ -596,6 +607,7 @@ class RedBorderOverlay(QMainWindow):
         self.settings_window = SettingsWindow(self)
         theme_manager.apply_theme_to_window(self.settings_window, getattr(self, "theme_preference", "system"))
         self.rebind_twitch_macros()
+        self.apply_role_daemons()
         
         # Listen for OS Light/Dark theme changes live
         if hasattr(self.app, "styleHints"):
@@ -614,15 +626,16 @@ class RedBorderOverlay(QMainWindow):
 
     def _on_splash_done(self):
         from debug_logger import is_beta_build
-        if is_beta_build() and not getattr(self, "beta_telemetry_acknowledged", False):
+        needs_wizard = bool(self.is_first_run or not getattr(self, "setup_wizard_completed", False))
+        if needs_wizard:
+            QTimer.singleShot(200, self.open_settings)
+        elif is_beta_build() and not getattr(self, "beta_telemetry_acknowledged", False):
             QTimer.singleShot(250, lambda: self.show_beta_telemetry_dialog(force=False))
-        elif self.is_first_run:
-            self.show_welcome_message()
 
-        if "--settings" in sys.argv or "--hotkeys" in sys.argv:
+        if not needs_wizard and ("--settings" in sys.argv or "--hotkeys" in sys.argv):
             QTimer.singleShot(150, lambda: self.open_settings())
-            if "--hotkeys" in sys.argv and hasattr(self, "settings_window"):
-                QTimer.singleShot(250, lambda: self.settings_window.set_view_index(8))
+        if "--hotkeys" in sys.argv and hasattr(self, "settings_window"):
+            QTimer.singleShot(250, lambda: self.settings_window.set_view_index(8))
 
         if getattr(self, "check_updates_on_startup", True):
             QTimer.singleShot(2500, self.run_startup_update_check)
@@ -680,6 +693,27 @@ class RedBorderOverlay(QMainWindow):
         self.launch_checklist = []
         self.launch_start_chrono = True
         self.launch_start_trivia = True
+
+        # v4.0.0-beta.2 Role Profile, Creator Socials & Personal Discord Going-Live Webhook
+        from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, deobfuscate_webhook_url
+        self.role_profile = "streamer"
+        self.director_subrole = "p2p"
+        self.unlocked_tab_overrides = []
+        self.creator_socials = {
+            "youtube_handle": "",
+            "kick_slug": "",
+            "discord_invite": "",
+            "tiktok_handle": "",
+            "x_handle": "",
+            "bluesky_handle": "",
+        }
+        self.discord_go_live = {
+            "enabled": False,
+            "webhook_url": "",
+            "ping_target": "",
+            "message_template": DEFAULT_GO_LIVE_TEMPLATE,
+            "post_on_launch": False,
+        }
 
 
         cfg_to_read = None
@@ -754,6 +788,55 @@ class RedBorderOverlay(QMainWindow):
                     self.director_settings = d.get("director", {})
                     if hasattr(self, "input_manager") and self.input_manager:
                         self.input_manager.load_bindings(d)
+
+                    # v4.0.0-beta.2 Role Profile Migration & Loading
+                    loaded_socials = d.get("creator_socials", {})
+                    if isinstance(loaded_socials, dict):
+                        for sk in self.creator_socials:
+                            if sk in loaded_socials:
+                                self.creator_socials[sk] = str(loaded_socials.get(sk, "") or "").strip()
+
+                    loaded_disc = d.get("discord_go_live", {})
+                    if isinstance(loaded_disc, dict):
+                        self.discord_go_live["enabled"] = bool(loaded_disc.get("enabled", False))
+                        self.discord_go_live["webhook_url"] = deobfuscate_webhook_url(loaded_disc.get("webhook_url_obf", ""))
+                        self.discord_go_live["ping_target"] = str(loaded_disc.get("ping_target", "") or "").strip()
+                        tpl = str(loaded_disc.get("message_template", "") or "").strip()
+                        self.discord_go_live["message_template"] = tpl or DEFAULT_GO_LIVE_TEMPLATE
+                        self.discord_go_live["post_on_launch"] = bool(loaded_disc.get("post_on_launch", False))
+
+                    overrides = d.get("unlocked_tab_overrides", [])
+                    if isinstance(overrides, list):
+                        self.unlocked_tab_overrides = [int(x) for x in overrides if isinstance(x, int) or str(x).isdigit()]
+
+                    if "role_profile" in d:
+                        rp = str(d.get("role_profile", "streamer")).strip().lower()
+                        self.role_profile = rp if rp in ("streamer", "content_creator", "director", "hybrid") else "streamer"
+                        sub = str(d.get("director_subrole", "p2p")).strip().lower()
+                        self.director_subrole = sub if sub in ("p2p", "lan", "chat_mod") else "p2p"
+                    else:
+                        # Backward-compatible migration from legacy config.json
+                        dir_conn = str((self.director_settings or {}).get("conn_mode", "")).strip().lower()
+                        if dir_conn == "webrtc_client":
+                            self.role_profile = "director"
+                            self.director_subrole = "p2p"
+                        elif self.content_creator_mode and not self.streamer_mode:
+                            self.role_profile = "content_creator"
+                        elif self.streamer_mode:
+                            self.role_profile = "streamer"
+                        else:
+                            self.role_profile = "streamer" if not self.setup_wizard_completed else "content_creator"
+
+                    # Synchronize legacy boolean flags from role_profile
+                    if self.role_profile in ("streamer", "hybrid"):
+                        self.streamer_mode = True
+                        self.content_creator_mode = True
+                    elif self.role_profile == "content_creator":
+                        self.streamer_mode = False
+                        self.content_creator_mode = True
+                    elif self.role_profile == "director":
+                        self.streamer_mode = False
+                        self.content_creator_mode = False
             except Exception as e:
                 print(f"Error loading configuration: {e}")
         elif hasattr(self, "input_manager") and self.input_manager:
@@ -800,7 +883,12 @@ class RedBorderOverlay(QMainWindow):
             "beta_telemetry_acknowledged": getattr(self, "beta_telemetry_acknowledged", False),
             "launch_checklist": getattr(self, "launch_checklist", []),
             "launch_start_chrono": getattr(self, "launch_start_chrono", True),
-            "launch_start_trivia": getattr(self, "launch_start_trivia", True)
+            "launch_start_trivia": getattr(self, "launch_start_trivia", True),
+            "role_profile": getattr(self, "role_profile", "streamer"),
+            "director_subrole": getattr(self, "director_subrole", "p2p"),
+            "unlocked_tab_overrides": list(getattr(self, "unlocked_tab_overrides", []) or []),
+            "creator_socials": dict(getattr(self, "creator_socials", {}) or {}),
+            "discord_go_live": self._export_discord_go_live(),
         }
         if hasattr(self, "chronos_engine") and self.chronos_engine:
             d["chronos"] = self.chronos_engine.export_settings()
@@ -860,6 +948,166 @@ class RedBorderOverlay(QMainWindow):
             self.auto_clip_engine.set_streamer_mode(getattr(self, "streamer_mode", False) or self.content_creator_mode)
         self.save_settings()
         log_debug("SYSTEM", f"Content Creator mode toggled: {'ENABLED' if self.content_creator_mode else 'DISABLED'}")
+
+    def _export_discord_go_live(self) -> dict:
+        from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, obfuscate_webhook_url
+        d_cfg = getattr(self, "discord_go_live", {}) or {}
+        return {
+            "enabled": bool(d_cfg.get("enabled", False)),
+            "webhook_url_obf": obfuscate_webhook_url(str(d_cfg.get("webhook_url", ""))),
+            "ping_target": str(d_cfg.get("ping_target", "") or ""),
+            "message_template": str(d_cfg.get("message_template", "") or DEFAULT_GO_LIVE_TEMPLATE),
+            "post_on_launch": bool(d_cfg.get("post_on_launch", False)),
+        }
+
+    def set_role_profile(self, role_profile: str, director_subrole: str | None = None, *, save: bool = True):
+        """
+        Switches the active role profile (`streamer`, `content_creator`, `director`, `hybrid`)
+        non-destructively, syncing legacy flags, UI visibility, and background daemons.
+        """
+        rp = (role_profile or "streamer").strip().lower()
+        if rp not in ("streamer", "content_creator", "director", "hybrid"):
+            rp = "streamer"
+        self.role_profile = rp
+
+        if director_subrole is not None:
+            sub = (director_subrole or "p2p").strip().lower()
+            if sub in ("p2p", "lan", "chat_mod"):
+                self.director_subrole = sub
+
+        # Sync legacy boolean flags for backward compatibility
+        if rp in ("streamer", "hybrid"):
+            self.streamer_mode = True
+            self.content_creator_mode = True
+        elif rp == "content_creator":
+            self.streamer_mode = False
+            self.content_creator_mode = True
+        elif rp == "director":
+            self.streamer_mode = False
+            self.content_creator_mode = False
+
+        self.apply_role_daemons()
+
+        sw = getattr(self, "settings_window", None)
+        if sw and hasattr(sw, "update_role_profile_state"):
+            sw.update_role_profile_state()
+
+        if save:
+            self.save_settings()
+        log_debug("SYSTEM", f"Role profile switched -> {self.role_profile} (subrole={getattr(self, 'director_subrole', 'p2p')})")
+
+    def apply_role_daemons(self):
+        """Starts or sleeps background listeners/timers according to the active role_profile."""
+        role = getattr(self, "role_profile", "streamer")
+        sub = getattr(self, "director_subrole", "p2p")
+
+        # 1. AutoClipEngine 20Hz WASAPI capture
+        if hasattr(self, "auto_clip_engine") and self.auto_clip_engine:
+            self.auto_clip_engine.set_streamer_mode(role in ("streamer", "content_creator", "hybrid"))
+
+        # 2. StreamlabsClient watchdog & transport
+        try:
+            from streamlabs_client import get_streamlabs_client
+            slobs = get_streamlabs_client()
+            if slobs:
+                if role == "director" and sub == "chat_mod":
+                    if hasattr(slobs, "pause_watchdog"):
+                        slobs.pause_watchdog()
+                else:
+                    if role == "director" and sub == "p2p":
+                        slobs.configure_connection(mode="webrtc_client")
+                    if hasattr(slobs, "resume_watchdog"):
+                        slobs.resume_watchdog()
+        except Exception as e:
+            log_debug("SYSTEM", f"apply_role_daemons slobs error: {e}")
+
+        # 3. TwitchEventSubClient
+        if hasattr(self, "twitch_eventsub") and self.twitch_eventsub:
+            if role == "content_creator":
+                try:
+                    self.twitch_eventsub.stop()
+                except Exception:
+                    pass
+            elif getattr(self, "twitch_token", "") and getattr(self, "twitch_user_id", ""):
+                try:
+                    if not self.twitch_eventsub.isRunning():
+                        self.start_twitch_eventsub()
+                except Exception:
+                    pass
+
+        # 4. MultiPlatformGateway 20s YouTube health watchdog
+        if hasattr(self, "platform_gateway") and self.platform_gateway:
+            gw = self.platform_gateway
+            if role in ("content_creator", "director"):
+                if hasattr(gw, "_watchdog_timer") and gw._watchdog_timer:
+                    gw._watchdog_timer.stop()
+            elif hasattr(gw, "start_watchdog_if_ready"):
+                gw.start_watchdog_if_ready()
+
+        # 5. PluginManager host-only service_provider plugins
+        if hasattr(self, "plugin_manager") and self.plugin_manager and hasattr(self.plugin_manager, "apply_role_profile"):
+            self.plugin_manager.apply_role_profile(role)
+
+        # 6. SettingsWindow sub-tabs (StreamLaunchTab 4s telemetry & DirectorTab LAN/WebRTC bridges)
+        sw = getattr(self, "settings_window", None)
+        if sw:
+            if hasattr(sw, "tab_launch") and sw.tab_launch:
+                if role in ("streamer", "hybrid") and hasattr(sw.tab_launch, "start_telemetry"):
+                    sw.tab_launch.start_telemetry()
+                elif hasattr(sw.tab_launch, "stop_telemetry"):
+                    sw.tab_launch.stop_telemetry()
+            if hasattr(sw, "tab_director") and sw.tab_director and hasattr(sw.tab_director, "teardown_role_bridges"):
+                sw.tab_director.teardown_role_bridges(role)
+
+    def dispatch_discord_webhook(self, custom_message: str = "", force: bool = False) -> tuple[bool, str]:
+        """Dispatches a Going-Live or IFTTT embed to the user's own Discord webhook."""
+        from discord_webhook import (
+            DEFAULT_GO_LIVE_TEMPLATE,
+            DiscordGoingLiveService,
+            build_going_live_payload,
+        )
+        if not hasattr(self, "discord_service") or self.discord_service is None:
+            self.discord_service = DiscordGoingLiveService(parent=self)
+
+        d_cfg = getattr(self, "discord_go_live", {}) or {}
+        if not d_cfg.get("enabled", False) and not force:
+            return False, "Discord Going-Live webhook is disabled."
+
+        url_secret = str(d_cfg.get("webhook_url", "") or "").strip()
+        sw = getattr(self, "settings_window", None)
+        tg = getattr(sw, "tab_gateway", None) if sw else None
+        td = getattr(sw, "tab_director", None) if sw else None
+
+        channel = (getattr(self, "twitch_display_name", "") or getattr(self, "twitch_channel", "") or getattr(self, "twitch_login", "") or "").strip()
+        if not channel and getattr(self, "platform_gateway", None):
+            channel = (self.platform_gateway.kick_channel_slug or self.platform_gateway.yt_channel_title or "").strip()
+
+        title = tg.txt_meta_title.text().strip() if tg and hasattr(tg, "txt_meta_title") else ""
+        category = tg.txt_meta_category.text().strip() if tg and hasattr(tg, "txt_meta_category") else ""
+
+        stream_url = (getattr(td, "stream_url", "") or "").strip() if td else ""
+        if not stream_url and getattr(self, "twitch_channel", ""):
+            stream_url = f"https://twitch.tv/{self.twitch_channel.lstrip('@')}"
+        elif not stream_url and getattr(self, "platform_gateway", None) and self.platform_gateway.kick_channel_slug:
+            stream_url = f"https://kick.com/{self.platform_gateway.kick_channel_slug.lstrip('@')}"
+
+        gw = getattr(self, "platform_gateway", None)
+        active_plats = gw.get_active_destinations() if gw and hasattr(gw, "get_active_destinations") else ["twitch"]
+        plat_str = ", ".join(p.capitalize() for p in active_plats) if active_plats else "Twitch"
+        primary_plat = active_plats[0] if active_plats else "twitch"
+
+        payload = build_going_live_payload(
+            channel=channel,
+            title=title,
+            category=category,
+            url=stream_url,
+            platforms=plat_str,
+            primary_platform=primary_plat,
+            ping_target=str(d_cfg.get("ping_target", "") or ""),
+            message_template=str(d_cfg.get("message_template", "") or DEFAULT_GO_LIVE_TEMPLATE),
+            custom_message=custom_message,
+        )
+        return self.discord_service.dispatch_async(url_secret, payload, force=force)
 
     def set_debug_mode(self, enabled):
         self.debug_mode = bool(enabled)

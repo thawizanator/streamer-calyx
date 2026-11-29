@@ -46,6 +46,7 @@ hidden_imports = [
     'debug_logger',
     'platform_gateway',
     'gateway_tab',
+    'discord_webhook',
     'plugin_engine',
     'builtin_plugins',
     'plugins_tab',

@@ -258,12 +258,25 @@ class StreamLaunchTab(QWidget):
 
         chk_row.addWidget(self.chk_launch_chrono)
         chk_row.addWidget(self.chk_launch_trivia)
+
+        self.chk_launch_discord = QCheckBox("💬 Post 'Going Live' to Discord")
+        self.chk_launch_discord.setToolTip("Dispatches your personal Discord Going-Live webhook embed when Go for Launch is clicked.")
+        self.chk_launch_discord.setStyleSheet("font-size: 11px; color: #efeff1;")
+        d_cfg = getattr(self.overlay, "discord_go_live", {}) if self.overlay else {}
+        self.chk_launch_discord.setChecked(bool(isinstance(d_cfg, dict) and d_cfg.get("post_on_launch", False)))
+        self.chk_launch_discord.toggled.connect(self._on_launch_options_changed)
+        chk_row.addWidget(self.chk_launch_discord)
         chk_row.addStretch()
         opt_layout.addLayout(chk_row)
 
         self.lbl_chk_gateway = QLabel("• 🌐 Armed Destinations: <b>Twitch</b>")
         self.lbl_chk_gateway.setStyleSheet("font-size: 11px; color: #efeff1;")
         opt_layout.addWidget(self.lbl_chk_gateway)
+
+        self.lbl_chk_discord = QLabel("• 💬 Discord Going-Live Webhook: <span style='color: #71717a;'>Not Configured</span>")
+        self.lbl_chk_discord.setStyleSheet("font-size: 11px; color: #efeff1;")
+        opt_layout.addWidget(self.lbl_chk_discord)
+        self.refresh_discord_status()
 
         lay_launch.addWidget(opt_box)
 
@@ -528,6 +541,37 @@ class StreamLaunchTab(QWidget):
 
         self._init_deorbit_wiring()
 
+    def stop_telemetry(self):
+        """Stops periodic 4s Launchpad telemetry polling when Launchpad is hidden for the active role."""
+        if hasattr(self, "telemetry_timer") and self.telemetry_timer:
+            self.telemetry_timer.stop()
+
+    def start_telemetry(self):
+        """Starts periodic 4s Launchpad telemetry polling."""
+        if hasattr(self, "telemetry_timer") and self.telemetry_timer and not self.telemetry_timer.isActive():
+            self.telemetry_timer.start()
+
+    def refresh_discord_status(self):
+        """Updates Discord webhook readiness indicator and launch checkbox availability."""
+        if not hasattr(self, "chk_launch_discord") or not hasattr(self, "lbl_chk_discord"):
+            return
+        from discord_webhook import validate_discord_webhook_url
+        d_cfg = getattr(self.overlay, "discord_go_live", {}) if self.overlay else {}
+        if not isinstance(d_cfg, dict):
+            d_cfg = {}
+        url_ok = validate_discord_webhook_url(str(d_cfg.get("webhook_url", "")))
+        enabled = bool(d_cfg.get("enabled", False))
+        self.chk_launch_discord.setEnabled(url_ok)
+        self.chk_launch_discord.blockSignals(True)
+        self.chk_launch_discord.setChecked(bool(d_cfg.get("post_on_launch", False)) and url_ok)
+        self.chk_launch_discord.blockSignals(False)
+        if url_ok and enabled:
+            self.lbl_chk_discord.setText("• 💬 Discord Going-Live Webhook: <b style='color: #22c55e;'>Armed</b>")
+        elif url_ok:
+            self.lbl_chk_discord.setText("• 💬 Discord Going-Live Webhook: <b style='color: #eab308;'>Configured (Disabled)</b>")
+        else:
+            self.lbl_chk_discord.setText("• 💬 Discord Going-Live Webhook: <span style='color: #71717a;'>Not Configured</span>")
+
     def refresh_telemetry(self):
         """Polls active hardware, pipe, and account states."""
         try:
@@ -617,12 +661,15 @@ class StreamLaunchTab(QWidget):
     def _on_launch_options_changed(self):
         c_val = self.chk_launch_chrono.isChecked()
         t_val = self.chk_launch_trivia.isChecked()
+        d_val = self.chk_launch_discord.isChecked() if hasattr(self, "chk_launch_discord") else False
         if self.overlay:
             self.overlay.launch_start_chrono = c_val
             self.overlay.launch_start_trivia = t_val
+            if isinstance(getattr(self.overlay, "discord_go_live", None), dict):
+                self.overlay.discord_go_live["post_on_launch"] = d_val
             if hasattr(self.overlay, "save_settings"):
                 self.overlay.save_settings()
-        log_debug("LAUNCHPAD", f"Launch options updated: start_chrono={c_val}, start_trivia={t_val}")
+        log_debug("LAUNCHPAD", f"Launch options updated: start_chrono={c_val}, start_trivia={t_val}, discord={d_val}")
         self.refresh_telemetry()
 
     def _populate_checklist(self):
@@ -702,6 +749,15 @@ class StreamLaunchTab(QWidget):
         if not self._is_live:
             # Trigger Launch!
             log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
+
+            # Rotate Auto-Clip & Moments logs for this new stream session
+            if self.overlay:
+                ac = getattr(self.overlay, "auto_clip_engine", None)
+                if ac and hasattr(ac, "start_new_session_log"):
+                    ac.start_new_session_log()
+                ml = getattr(self.overlay, "moments_logger", None)
+                if ml and hasattr(ml, "reset_session"):
+                    ml.reset_session()
             
             # 1. Start Stream in SLOBS if connected
             if self.slobs_client.is_connected():
@@ -747,6 +803,11 @@ class StreamLaunchTab(QWidget):
                     self.overlay.soundboard_engine.play_marker_chime()
                 except Exception:
                     pass
+
+            # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
+            if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
+                if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
+                    self.overlay.dispatch_discord_webhook(force=False)
 
             self._set_live_state(True)
             if hasattr(self.overlay, "show_hud_toast"):

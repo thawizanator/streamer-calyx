@@ -47,8 +47,8 @@ class AudioTab(QWidget):
         layout.addWidget(self.lbl_intro)
 
         # ------------------ GROUP 1: INPUT CAPTURE & VOICE ------------------
-        grp_in = QGroupBox("🎙️ Broadcast Input & Microphone Capture")
-        lay_in = QVBoxLayout(grp_in)
+        self.grp_in = QGroupBox("🎙️ Broadcast Input & Microphone Capture")
+        lay_in = QVBoxLayout(self.grp_in)
         lay_in.setSpacing(8)
 
         row_in_dev = QHBoxLayout()
@@ -110,11 +110,11 @@ class AudioTab(QWidget):
         row_diag.addStretch()
         lay_in.addLayout(row_diag)
 
-        layout.addWidget(grp_in)
+        layout.addWidget(self.grp_in)
 
         # ------------------ GROUP 2: OUTPUT & SOUNDBOARD ROUTING ------------------
-        grp_out = QGroupBox("🔊 Output Playback & Soundboard Routing")
-        lay_out = QVBoxLayout(grp_out)
+        self.grp_out = QGroupBox("🔊 Output Playback & Soundboard Routing")
+        lay_out = QVBoxLayout(self.grp_out)
         lay_out.setSpacing(8)
 
         row_out_dev = QHBoxLayout()
@@ -162,7 +162,7 @@ class AudioTab(QWidget):
         row_vol.addWidget(self.btn_test_tone)
         lay_out.addLayout(row_vol)
 
-        layout.addWidget(grp_out)
+        layout.addWidget(self.grp_out)
 
         # ------------------ GROUP 3: ROUTING TIPS ------------------
         grp_tips = QGroupBox("💡 Virtual Cable & VoiceMeeter Routing Guide")
@@ -310,3 +310,11 @@ class AudioTab(QWidget):
         sec = "#a1a1aa" if effective == "dark" else "#52525b"
         self.lbl_intro.setStyleSheet(f"font-size: 12px; color: {sec};")
         self.lbl_tips.setStyleSheet(f"font-size: 11px; line-height: 1.4; color: {sec};")
+
+    def set_role_profile(self, role_profile: str):
+        """Hides Broadcast Mic Capture in Director mode while keeping Soundboard Output visible."""
+        is_director = ((role_profile or "streamer").strip().lower() == "director")
+        if hasattr(self, "grp_in") and self.grp_in:
+            self.grp_in.setVisible(not is_director)
+        if hasattr(self, "grp_out") and self.grp_out:
+            self.grp_out.setVisible(True)

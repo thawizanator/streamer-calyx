@@ -28,6 +28,7 @@ IFTTT_ACTIONS = [
     ("flash_border", "⚡ Flash Monitor Border Alert"),
     ("play_chime", "🔔 Play Marker Chime"),
     ("log_moment", "📝 Log Offline Moment"),
+    ("send_discord_webhook", "💬 Post Custom Message to Discord Webhook"),
     ("stop_stream", "⏹️ Stop Broadcast Stream"),
 ]
 
@@ -94,6 +95,8 @@ class IFTTTRuleEngine(QObject):
                 ov.soundboard_engine.play_marker_chime()
             elif act == "log_moment" and ov and getattr(ov, "moments_logger", None):
                 ov.moments_logger.log_moment(description=param or "IFTTT Rule Triggered", source="IFTTT")
+            elif act == "send_discord_webhook" and ov and hasattr(ov, "dispatch_discord_webhook"):
+                ov.dispatch_discord_webhook(custom_message=param or "Broadcast update from Streamer Calyx!", force=True)
             self.rule_executed.emit(dict(rule))
         except Exception as e:
             log_debug("IFTTT_ERR", f"Error executing IFTTT action '{act}': {e}")

@@ -6,7 +6,7 @@ Unicode True
 SetCompressor /SOLID lzma
 
 !define PRODUCT_NAME "Streamer Calyx"
-!define PRODUCT_VERSION "4.0.0-beta.1"
+!define PRODUCT_VERSION "4.0.0-beta.2"
 !define PRODUCT_PUBLISHER "ThaWizanator"
 !define PRODUCT_WEB_SITE "https://github.com/thawizanator/streamer-calyx"
 !define PRODUCT_DIR_REGKEY "Software\Microsoft\Windows\CurrentVersion\App Paths\StreamerCalyx.exe"
@@ -101,6 +101,11 @@ Section Uninstall
     DeleteRegKey ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}"
     DeleteRegKey HKCU "${PRODUCT_DIR_REGKEY}"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "StreamerCalyx"
+
+    MessageBox MB_YESNO|MB_ICONQUESTION "Would you also like to remove all Streamer Calyx settings, logs, plugins, and cached data from your user profile ($\"$APPDATA\StreamerCalyx$\")?$\r$\n$\r$\nChoose 'No' if you plan to reinstall and keep your configuration." IDNO skip_appdata_cleanup
+    RMDir /r "$APPDATA\StreamerCalyx"
+    RMDir /r "$APPDATA\ThaWizanator_Overlay"
+    skip_appdata_cleanup:
 
     SetAutoClose true
 SectionEnd
