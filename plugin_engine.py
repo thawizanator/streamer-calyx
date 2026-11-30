@@ -122,7 +122,7 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "calyx.multichat",
         "name": "Unified Multi-Stream Chat",
-        "version": "1.0.3",
+        "version": "1.0.4",
         "author": "Streamer Calyx",
         "date": "2026-11-29",
         "signed": True,
@@ -717,18 +717,18 @@ class PluginManager(QObject):
             except Exception:
                 pass
 
-        if self._settings_window and hasattr(self._settings_window, "unregister_plugin_page"):
-            try:
-                self._settings_window.unregister_plugin_page(plugin_id)
-            except Exception:
-                pass
-
         inst = info.get("instance")
         if inst is not None:
             try:
                 inst.on_unload()
             except Exception as e:
                 self._record_plugin_error(plugin_id, f"on_unload: {e}")
+
+        if self._settings_window and hasattr(self._settings_window, "unregister_plugin_page"):
+            try:
+                self._settings_window.unregister_plugin_page(plugin_id)
+            except Exception:
+                pass
 
         info["instance"] = None
         info["api"] = None
