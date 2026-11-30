@@ -119,6 +119,19 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
         "permissions": ["overlay_toast", "config_storage", "network", "broadcast_events", "service_provider"],
         "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.streamlabs.calyxplugin",
     },
+    {
+        "id": "calyx.multichat",
+        "name": "Unified Multi-Stream Chat",
+        "version": "1.0.0",
+        "author": "Streamer Calyx",
+        "date": "2026-11-29",
+        "signed": True,
+        "description": "Combines Twitch, YouTube, Kick, and custom platform chats into one scalable in-app & pop-out window with emoji, emote, GIF, link, and spam filters.",
+        "category": "STREAM TOOLS",
+        "icon": "💬",
+        "permissions": ["chat_read", "chat_send", "broadcast_events", "network", "config_storage", "overlay_toast", "service_provider"],
+        "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.multichat.calyxplugin",
+    },
 ]
 
 
