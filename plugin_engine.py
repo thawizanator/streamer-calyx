@@ -122,7 +122,7 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "calyx.multichat",
         "name": "Unified Multi-Stream Chat",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "author": "Streamer Calyx",
         "date": "2026-11-29",
         "signed": True,
