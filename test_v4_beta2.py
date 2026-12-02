@@ -360,6 +360,21 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         w.deleteLater()
         pm.shutdown()
 
+    def test_plugin_category_defaults_and_role_gatekeeping(self):
+        from plugin_engine import is_plugin_allowed_for_role, sanitize_plugin_category, validate_manifest
+        self.assertEqual(sanitize_plugin_category(None), "PLUGINS")
+        self.assertEqual(sanitize_plugin_category(""), "PLUGINS")
+        self.assertEqual(sanitize_plugin_category("SYSTEM & SETTINGS"), "PLUGINS")
+        self.assertEqual(sanitize_plugin_category("STREAM TOOLS"), "STREAM TOOLS")
+
+        m = {"id": "dev.dir_only", "name": "Dir Only", "version": "1.0.0", "author": "Dev", "category": "SYSTEM & SETTINGS", "allowed_roles": ["director"]}
+        ok, _ = validate_manifest(m)
+        self.assertTrue(ok)
+        self.assertEqual(m["category"], "PLUGINS")
+        self.assertFalse(is_plugin_allowed_for_role(m, "streamer"))
+        self.assertTrue(is_plugin_allowed_for_role(m, "director"))
+        self.assertTrue(is_plugin_allowed_for_role(m, "hybrid"))
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

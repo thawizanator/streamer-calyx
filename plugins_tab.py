@@ -11,14 +11,18 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -32,9 +36,11 @@ from PyQt6.QtWidgets import (
 from plugin_engine import (
     PERMISSION_DESCRIPTIONS,
     PluginManager,
+    VALID_CATEGORIES,
     create_plugin_template,
     export_folder_as_calyxplugin,
     inspect_calyxplugin_archive,
+    sanitize_plugin_category,
 )
 
 
@@ -67,13 +73,18 @@ class PluginPermissionDialog(QDialog):
         name = manifest.get("name", manifest.get("id", "Plugin"))
         ver = manifest.get("version", "1.0.0")
         author = manifest.get("author", "Unknown")
-        cat = manifest.get("category", "PLUGINS")
+        cat = sanitize_plugin_category(manifest.get("category", "PLUGINS"))
         has_sha = manifest.get("_has_checksum", False)
+        allowed_roles = manifest.get("allowed_roles") or []
+        roles_str = ", ".join(allowed_roles) if allowed_roles else "All Roles"
 
         lbl_hdr = QLabel(f"<h3>{icon} {name} <span style='font-size:12px; opacity:0.8;'>v{ver}</span></h3>")
         lay.addWidget(lbl_hdr)
 
-        lbl_meta = QLabel(f"<b>Author:</b> {author} &nbsp;•&nbsp; <b>Category:</b> {cat} &nbsp;•&nbsp; <b>ID:</b> <code>{manifest.get('id')}</code>")
+        lbl_meta = QLabel(
+            f"<b>Author:</b> {author} &nbsp;•&nbsp; <b>Category:</b> {cat} &nbsp;•&nbsp; "
+            f"<b>Roles:</b> {roles_str} &nbsp;•&nbsp; <b>ID:</b> <code>{manifest.get('id')}</code>"
+        )
         lbl_meta.setWordWrap(True)
         lay.addWidget(lbl_meta)
 
@@ -445,14 +456,70 @@ class PluginsTab(QWidget):
         folder = QFileDialog.getExistingDirectory(self, "Choose Folder for Starter Plugin")
         if not folder:
             return
-        pid, ok = QInputDialog.getText(self, "Plugin ID", "Unique Plugin ID (e.g. dev.my_plugin):", text="dev.my_plugin")
-        if not ok or not pid.strip():
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Developer Kit — Create Starter Plugin")
+        dlg.setMinimumWidth(440)
+        dlay = QVBoxLayout(dlg)
+        form = QFormLayout()
+
+        txt_id = QLineEdit("dev.my_plugin")
+        txt_name = QLineEdit("My Custom Plugin")
+        txt_author = QLineEdit("Creator")
+        combo_cat = QComboBox()
+        for cat in VALID_CATEGORIES:
+            combo_cat.addItem(cat, cat)
+        combo_cat.setCurrentText("PLUGINS")
+        combo_cat.setToolTip("Defaults to PLUGINS. Plugins cannot be placed in System & Settings.")
+
+        form.addRow("Plugin ID:", txt_id)
+        form.addRow("Display Name:", txt_name)
+        form.addRow("Author:", txt_author)
+        form.addRow("Sidebar Category:", combo_cat)
+        dlay.addLayout(form)
+
+        grp_roles = QGroupBox("Role Gatekeeping (Leave all unchecked = All Roles)")
+        r_lay = QVBoxLayout(grp_roles)
+        chk_r_streamer = QCheckBox("🎙️ Live Streamer")
+        chk_r_creator = QCheckBox("🎬 Content Creator (Offline)")
+        chk_r_director = QCheckBox("🎛️ Director / Producer / Mod")
+        lbl_r_note = QLabel("<i>⚡ Hybrid Mode always unlocks all enabled plugins automatically.</i>")
+        lbl_r_note.setStyleSheet("font-size: 11px; color: #a1a1aa;")
+        for w in (chk_r_streamer, chk_r_creator, chk_r_director, lbl_r_note):
+            r_lay.addWidget(w)
+        dlay.addWidget(grp_roles)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        dlay.addWidget(btns)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        name, ok2 = QInputDialog.getText(self, "Plugin Name", "Display Name:", text="My Custom Plugin")
-        if not ok2 or not name.strip():
+
+        pid = txt_id.text().strip()
+        name = txt_name.text().strip()
+        author = txt_author.text().strip() or "Creator"
+        if not pid or not name:
             return
-        target = os.path.join(folder, pid.strip().replace(".", "_"))
-        res_ok, msg = create_plugin_template(target, pid.strip(), name.strip(), "Creator")
+
+        allowed_roles = []
+        if chk_r_streamer.isChecked():
+            allowed_roles.append("streamer")
+        if chk_r_creator.isChecked():
+            allowed_roles.append("content_creator")
+        if chk_r_director.isChecked():
+            allowed_roles.append("director")
+
+        target = os.path.join(folder, pid.replace(".", "_"))
+        res_ok, msg = create_plugin_template(
+            target,
+            pid,
+            name,
+            author,
+            category=combo_cat.currentData(),
+            allowed_roles=allowed_roles or None,
+        )
         if res_ok:
             QMessageBox.information(self, "Template Created", f"Starter plugin created at:\n{msg}")
         else:

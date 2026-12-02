@@ -30,6 +30,29 @@ PLUGINS_ROOT_DIR = os.path.join(
 PLUGIN_STATE_FILE = os.path.join(PLUGINS_ROOT_DIR, "plugin_state.json")
 
 VALID_CATEGORIES = ("STREAM TOOLS", "OVERLAY & DISPLAY", "PLUGINS")
+VALID_PLUGIN_ROLES = ("streamer", "content_creator", "director")
+
+
+def sanitize_plugin_category(raw_cat: Any) -> str:
+    """Normalizes plugin category; defaults missing/unknown/SYSTEM categories to 'PLUGINS'."""
+    cat = str(raw_cat or "").strip().upper()
+    if cat in VALID_CATEGORIES:
+        return cat
+    return "PLUGINS"
+
+
+def is_plugin_allowed_for_role(manifest: Dict[str, Any], role_profile: str) -> bool:
+    """Returns True if the plugin is permitted for `role_profile` (`hybrid` always unlocks all)."""
+    role = (role_profile or "streamer").strip().lower()
+    if role == "hybrid":
+        return True
+    allowed = manifest.get("allowed_roles") if isinstance(manifest, dict) else None
+    if not allowed or not isinstance(allowed, list):
+        return True
+    norm = {str(r).strip().lower() for r in allowed if str(r).strip()}
+    if not norm:
+        return True
+    return role in norm
 
 PERMISSION_DESCRIPTIONS: Dict[str, str] = {
     "overlay_toast": "Display in-game HUD toast notifications and monitor alerts",
@@ -391,6 +414,16 @@ def validate_manifest(manifest: Any) -> Tuple[bool, str]:
     perms = manifest.get("permissions", [])
     if not isinstance(perms, list):
         return False, "Manifest 'permissions' must be a list."
+    manifest["category"] = sanitize_plugin_category(manifest.get("category"))
+    allowed_roles = manifest.get("allowed_roles")
+    if allowed_roles is not None:
+        if not isinstance(allowed_roles, list):
+            return False, "Manifest 'allowed_roles' must be a list of role names."
+        manifest["allowed_roles"] = [
+            str(r).strip().lower()
+            for r in allowed_roles
+            if str(r).strip().lower() in VALID_PLUGIN_ROLES
+        ]
     return True, "OK"
 
 
@@ -470,20 +503,31 @@ def export_folder_as_calyxplugin(folder_path: str, output_path: str) -> Tuple[bo
         return False, f"Export failed: {e}"
 
 
-def create_plugin_template(target_dir: str, plugin_id: str, name: str, author: str) -> Tuple[bool, str]:
+def create_plugin_template(
+    target_dir: str,
+    plugin_id: str,
+    name: str,
+    author: str,
+    category: str = "PLUGINS",
+    allowed_roles: Optional[List[str]] = None,
+) -> Tuple[bool, str]:
     """14.6 Developer Kit: Generates a ready-to-edit starter plugin folder."""
     try:
         os.makedirs(target_dir, exist_ok=True)
-        manifest = {
+        manifest: Dict[str, Any] = {
             "id": plugin_id,
             "name": name,
             "version": "1.0.0",
             "author": author,
             "description": "Custom Streamer Calyx plugin built with the Calyx Developer Kit.",
-            "category": "PLUGINS",
+            "category": sanitize_plugin_category(category),
             "icon": "🧩",
             "permissions": ["overlay_toast", "config_storage", "broadcast_events"],
         }
+        if allowed_roles:
+            clean_roles = [r.strip().lower() for r in allowed_roles if r.strip().lower() in VALID_PLUGIN_ROLES]
+            if clean_roles:
+                manifest["allowed_roles"] = clean_roles
         with open(os.path.join(target_dir, "plugin.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
 
@@ -681,7 +725,7 @@ class PluginManager(QObject):
             self._errors.pop(plugin_id, None)
 
             if self._settings_window and widget is not None and hasattr(self._settings_window, "register_plugin_page"):
-                cat = manifest.get("category", "PLUGINS")
+                cat = sanitize_plugin_category(manifest.get("category", "PLUGINS"))
                 icon = manifest.get("icon", "🧩")
                 name = manifest.get("name", plugin_id)
                 self._settings_window.register_plugin_page(
@@ -752,25 +796,29 @@ class PluginManager(QObject):
     def apply_role_profile(self, role_profile: str):
         """
         Temporarily suspends host-only service_provider plugins (StreamElements/Streamlabs)
-        when in `director` role without mutating plugin_state.json, and restores them
-        when returning to `streamer` or `hybrid`.
+        when in `director` role and any plugins whose `allowed_roles` excludes `role_profile`
+        (while `hybrid` unlocks all), without mutating plugin_state.json.
         """
         role = (role_profile or "streamer").strip().lower()
         changed = False
-        if role == "director":
-            for pid, info in list(self._registry.items()):
-                perms = set(info.get("manifest", {}).get("permissions", []) or [])
-                if "service_provider" in perms and info.get("enabled"):
-                    if info.get("instance") is not None:
-                        self.unload_plugin(pid)
-                        self._role_suspended_plugins.add(pid)
-                        changed = True
-                    elif pid in self._enabled_state:
-                        self._role_suspended_plugins.add(pid)
-        else:
-            for pid in list(self._role_suspended_plugins):
-                info = self._registry.get(pid)
-                if info and info.get("enabled") and info.get("instance") is None:
+        for pid, info in list(self._registry.items()):
+            if not info.get("enabled"):
+                continue
+            manifest = info.get("manifest", {}) or {}
+            perms = set(manifest.get("permissions", []) or [])
+            blocked_by_service = (role == "director" and "service_provider" in perms)
+            blocked_by_role = not is_plugin_allowed_for_role(manifest, role)
+            should_suspend = blocked_by_service or blocked_by_role
+
+            if should_suspend:
+                if info.get("instance") is not None:
+                    self.unload_plugin(pid)
+                    self._role_suspended_plugins.add(pid)
+                    changed = True
+                elif pid in self._enabled_state:
+                    self._role_suspended_plugins.add(pid)
+            elif pid in self._role_suspended_plugins:
+                if info.get("instance") is None:
                     self.load_plugin(pid)
                     changed = True
                 self._role_suspended_plugins.discard(pid)

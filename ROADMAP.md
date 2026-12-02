@@ -360,3 +360,8 @@ Streamer Calyx V4 expands from a Twitch-centric live overlay and remote director
   - Multi-file tabbed viewer/editor at the top (`context_help.json`, separate tooltip JSON file if split, etc.) so Agents can inspect, validate, and edit entries live without leaving the app.
 - **`Ctrl + Left Shift + Right-Click` Element Capture**:
   - Clicking any UI widget with `Ctrl + LShift + Right-Click` automatically captures the widget's `objectName` / class / label and opens a quick-entry **Popup Modal** for the Agent to type the Help Title, Description, Tooltip, and Suggestions, writing directly into the active JSON file and refreshing live.
+
+---
+
+## 💡 Saved Future Ideas
+- **Customizable Sidebar Category Arrangement**: Allow users to rearrange/move sidebar tabs between categories (while keeping **System & Settings** protected).
