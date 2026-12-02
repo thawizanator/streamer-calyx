@@ -153,21 +153,22 @@ coll = COLLECT(
     name='StreamerCalyx_app',
 )
 
-# 2. Onefile target for Standalone Portable (.exe)
-exe_portable = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name='StreamerCalyx_Portable',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    version='version_info.txt',
-    icon=['icon.ico'],
-)
+# 2. Onefile target for Local Dev Portable (.exe) — discontinued for public/GitHub releases
+if os.environ.get("CALYX_BUILD_PORTABLE", "").strip() == "1":
+    exe_portable = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        [],
+        name='StreamerCalyx_Portable',
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+        disable_windowed_traceback=False,
+        argv_emulation=False,
+        version='version_info.txt',
+        icon=['icon.ico'],
+    )
