@@ -2640,22 +2640,8 @@ class SettingsWindow(QWidget):
                 btn.setVisible(p_idx in visible_pages)
                 btn.setEnabled(True)
 
-        # Clean up empty category headers in sidebar
-        for cat_id, cat_box in self._cat_containers.items():
-            hdr_info = self._cat_headers.get(cat_id)
-            if not hdr_info:
-                continue
-            hdr_btn, _ = hdr_info
-            lay = cat_box.layout()
-            any_visible = False
-            if lay:
-                for i in range(lay.count()):
-                    w = lay.itemAt(i).widget()
-                    if w is not None and not w.isHidden():
-                        any_visible = True
-                        break
-            hdr_btn.setVisible(any_visible)
-            cat_box.setVisible(any_visible and (cat_id not in self._collapsed_categories))
+        # Clean up empty category headers in sidebar (keep PLUGINS visible even when empty)
+        self._refresh_sidebar_category_visibility()
 
         # Rebuild collapsed dropdown 1:1 with visible items
         self._rebuild_collapsed_nav_combo()
@@ -2838,8 +2824,28 @@ class SettingsWindow(QWidget):
             "cat_id": cat_id,
             "title": title,
         }
+        self._refresh_sidebar_category_visibility()
         self._rebuild_collapsed_nav_combo()
         return page_idx
+
+    def _refresh_sidebar_category_visibility(self):
+        """Updates sidebar category headers/containers; keeps PLUGINS visible even when empty."""
+        for cat_id, cat_box in self._cat_containers.items():
+            hdr_info = self._cat_headers.get(cat_id)
+            if not hdr_info:
+                continue
+            hdr_btn, _ = hdr_info
+            lay = cat_box.layout()
+            any_visible = False
+            if lay:
+                for i in range(lay.count()):
+                    w = lay.itemAt(i).widget()
+                    if w is not None and not w.isHidden():
+                        any_visible = True
+                        break
+            show_cat = any_visible or (cat_id == "plugins")
+            hdr_btn.setVisible(show_cat)
+            cat_box.setVisible(show_cat and (cat_id not in self._collapsed_categories))
 
     def _rebuild_collapsed_nav_combo(self):
         if not hasattr(self, "combo_collapsed_nav") or not self.combo_collapsed_nav:
@@ -2892,6 +2898,7 @@ class SettingsWindow(QWidget):
 
         if hasattr(self, "combo_collapsed_nav") and self.combo_collapsed_nav:
             self._rebuild_collapsed_nav_combo()
+        self._refresh_sidebar_category_visibility()
 
         widget = info.get("widget")
         if widget:

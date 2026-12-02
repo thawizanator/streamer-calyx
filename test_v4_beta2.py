@@ -294,12 +294,14 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             self.assertTrue(win.btn_nav_director.isHidden())
             self.assertEqual(win.combo_collapsed_nav.findData(11), -1)
 
-            # Empty category ("STREAM TOOLS" or similar?) check: ensure no visible hdr_btn has 0 visible children
+            # Empty category check: PLUGINS stays visible even when empty; other empty categories stay hidden
             for cat_id, cat_box in win._cat_containers.items():
                 hdr_btn, _ = win._cat_headers[cat_id]
                 lay = cat_box.layout()
                 vis_children = sum(1 for i in range(lay.count()) if not lay.itemAt(i).widget().isHidden())
-                if vis_children == 0:
+                if cat_id == "plugins":
+                    self.assertFalse(hdr_btn.isHidden())
+                elif vis_children == 0:
                     self.assertTrue(hdr_btn.isHidden())
 
             # Content Creator -> Director (chat_mod) while viewing Auto-Clip (10) -> redirects to 3
