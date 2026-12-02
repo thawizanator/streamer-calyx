@@ -34,8 +34,6 @@ def run_step(cmd, desc, cwd=REPO_ROOT):
 def stamp_build_metadata():
     """Syncs BUILD_COMMIT and BUILD_DATE in updater.py with the current Git HEAD before freezing."""
     updater_path = os.path.join(REPO_ROOT, "updater.py")
-    if not os.path.exists(updater_path):
-        return
     try:
         commit = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -46,16 +44,18 @@ def stamp_build_metadata():
     except Exception:
         commit = ""
     if not commit:
-        return
+        return ""
     today = date.today().isoformat()
-    with open(updater_path, "r", encoding="utf-8") as f:
-        src = f.read()
-    new_src = re.sub(r'^BUILD_COMMIT\s*=\s*"[^"]*"', f'BUILD_COMMIT = "{commit}"', src, flags=re.MULTILINE)
-    new_src = re.sub(r'^BUILD_DATE\s*=\s*"[^"]*"', f'BUILD_DATE = "{today}"', new_src, flags=re.MULTILINE)
-    if new_src != src:
-        with open(updater_path, "w", encoding="utf-8") as f:
-            f.write(new_src)
-    print(f"[OK] Stamped updater.py with BUILD_COMMIT={commit}, BUILD_DATE={today}")
+    if os.path.exists(updater_path):
+        with open(updater_path, "r", encoding="utf-8") as f:
+            src = f.read()
+        new_src = re.sub(r'^BUILD_COMMIT\s*=\s*"[^"]*"', f'BUILD_COMMIT = "{commit}"', src, flags=re.MULTILINE)
+        new_src = re.sub(r'^BUILD_DATE\s*=\s*"[^"]*"', f'BUILD_DATE = "{today}"', new_src, flags=re.MULTILINE)
+        if new_src != src:
+            with open(updater_path, "w", encoding="utf-8") as f:
+                f.write(new_src)
+        print(f"[OK] Stamped updater.py with BUILD_COMMIT={commit}, BUILD_DATE={today}")
+    return commit
 
 def main():
     print("=" * 60)
@@ -63,7 +63,7 @@ def main():
     print("=" * 60)
 
     # 0. Stamp current git commit hash & date into updater.py
-    stamp_build_metadata()
+    build_commit = stamp_build_metadata()
 
     # 1. PyInstaller Build (onedir target for NSIS Installer; portable is local dev-only)
     py_exe = sys.executable
@@ -108,14 +108,15 @@ def main():
     else:
         print("[WARN] signtool.exe not found, skipping EV code signing.")
 
-    # 5. Deploy Installer to Desktop
+    # 5. Deploy Installer (with build number) to Desktop
     desktop_dir = os.path.join(os.path.expanduser("~"), "Desktop")
     if os.path.exists(desktop_dir) and os.path.exists(setup_exe):
+        desktop_name = f"StreamerCalyx_Setup_{build_commit}.exe" if build_commit else "StreamerCalyx_Setup.exe"
         try:
-            shutil.copy2(setup_exe, os.path.join(desktop_dir, "StreamerCalyx_Setup.exe"))
-            print(f"[OK] Deployed StreamerCalyx_Setup.exe to Desktop")
+            shutil.copy2(setup_exe, os.path.join(desktop_dir, desktop_name))
+            print(f"[OK] Deployed {desktop_name} to Desktop")
         except Exception as e:
-            print(f"[WARN] Could not update Desktop StreamerCalyx_Setup.exe: {e}")
+            print(f"[WARN] Could not update Desktop {desktop_name}: {e}")
 
     print("\n" + "=" * 60)
     print("[SUCCESS] ALL RELEASE ARTIFACTS BUILT, SIGNED & DEPLOYED!")
