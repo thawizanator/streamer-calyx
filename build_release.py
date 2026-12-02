@@ -6,10 +6,12 @@ digitally signs all executables with DigiCert EV hardware token, and verifies si
 """
 
 import os
+import re
 import sys
 import shutil
 import subprocess
 import time
+from datetime import date
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST_DIR = os.path.join(REPO_ROOT, "dist")
@@ -29,10 +31,39 @@ def run_step(cmd, desc, cwd=REPO_ROOT):
     elapsed = time.time() - start
     print(f"[OK] {desc} completed in {elapsed:.1f}s")
 
+def stamp_build_metadata():
+    """Syncs BUILD_COMMIT and BUILD_DATE in updater.py with the current Git HEAD before freezing."""
+    updater_path = os.path.join(REPO_ROOT, "updater.py")
+    if not os.path.exists(updater_path):
+        return
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=REPO_ROOT,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+    except Exception:
+        commit = ""
+    if not commit:
+        return
+    today = date.today().isoformat()
+    with open(updater_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    new_src = re.sub(r'^BUILD_COMMIT\s*=\s*"[^"]*"', f'BUILD_COMMIT = "{commit}"', src, flags=re.MULTILINE)
+    new_src = re.sub(r'^BUILD_DATE\s*=\s*"[^"]*"', f'BUILD_DATE = "{today}"', new_src, flags=re.MULTILINE)
+    if new_src != src:
+        with open(updater_path, "w", encoding="utf-8") as f:
+            f.write(new_src)
+    print(f"[OK] Stamped updater.py with BUILD_COMMIT={commit}, BUILD_DATE={today}")
+
 def main():
     print("=" * 60)
     print("STREAMER CALYX MASTER RELEASE BUILD PIPELINE")
     print("=" * 60)
+
+    # 0. Stamp current git commit hash & date into updater.py
+    stamp_build_metadata()
 
     # 1. PyInstaller Build (onedir target for NSIS Installer; portable is local dev-only)
     py_exe = sys.executable
