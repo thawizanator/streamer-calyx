@@ -408,6 +408,8 @@ class InputManager(QObject):
         self.bindings = {}
         self.bound_keyboard_hooks = {} # action_id -> hook_ref
         self._last_trigger_times = {} # action_id -> timestamp for debounce
+        self._dynamic_actions = []    # plugin-registered action defs
+        self._dynamic_callbacks = {}  # action_id -> callable
         
         # Initialize background worker for mouse & gamepad
         self.worker = PeripheralWorker()
@@ -450,6 +452,8 @@ class InputManager(QObject):
                 except Exception:
                     pass
             defs.append(act)
+        for dyn in self._dynamic_actions:
+            defs.append(dict(dyn))
         return defs
 
     def shutdown(self):
@@ -594,7 +598,7 @@ class InputManager(QObject):
         if not new_binding or new_binding.lower() in ["not set", "none", ""]:
             return None
         norm_new = normalize_chord(new_binding.split("+"))
-        for act in self.ACTION_DEFINITIONS:
+        for act in self.get_action_definitions():
             act_id = act["id"]
             if act_id == exclude_action_id:
                 continue
@@ -606,6 +610,71 @@ class InputManager(QObject):
                 if cur_norm == norm_new:
                     return act
         return None
+
+    def register_dynamic_action(
+        self,
+        action_id: str,
+        name: str,
+        default_key: str = "",
+        callback=None,
+        category: str = "Plugins",
+    ):
+        """
+        Registers a plugin-provided hotkey action into InputManager & HotkeysTab.
+        Returns (bound_ok: bool, conflict_action: dict | None).
+        """
+        self._dynamic_actions = [a for a in self._dynamic_actions if a["id"] != action_id]
+        self._dynamic_actions.append({
+            "id": action_id,
+            "name": name,
+            "category": category or "Plugins",
+            "default_key": default_key or "",
+        })
+        if callback is not None:
+            self._dynamic_callbacks[action_id] = callback
+
+        if action_id in self.bindings:
+            cur = self.bindings[action_id]
+            conflict = self.check_conflict(cur.get("device", "keyboard"), cur.get("binding", ""), exclude_action_id=action_id) if cur.get("enabled", True) else None
+            if conflict:
+                return False, conflict
+            self._sync_keyboard_hooks()
+            self.worker.update_bindings(self.bindings)
+            return True, None
+
+        norm_def = normalize_chord(default_key.split("+")) if default_key else ""
+        conflict = self.check_conflict("keyboard", norm_def, exclude_action_id=action_id) if norm_def else None
+        if conflict:
+            self.bindings[action_id] = {
+                "device": "keyboard",
+                "binding": "",
+                "hold": 0.0,
+                "enabled": False,
+            }
+            return False, conflict
+
+        self.bindings[action_id] = {
+            "device": "keyboard",
+            "binding": norm_def,
+            "hold": 0.0,
+            "enabled": bool(norm_def),
+        }
+        self._sync_keyboard_hooks()
+        self.worker.update_bindings(self.bindings)
+        return True, None
+
+    def unregister_dynamic_actions_by_prefix(self, prefix: str):
+        self._dynamic_actions = [a for a in self._dynamic_actions if not a["id"].startswith(prefix)]
+        for k in [k for k in self._dynamic_callbacks if k.startswith(prefix)]:
+            self._dynamic_callbacks.pop(k, None)
+        self._sync_keyboard_hooks()
+
+    def trigger_dynamic_callback(self, action_id: str) -> bool:
+        cb = self._dynamic_callbacks.get(action_id)
+        if cb:
+            cb()
+            return True
+        return False
 
     def _sync_keyboard_hooks(self):
         """Re-registers keyboard hooks using python's keyboard library with dual-alias support."""

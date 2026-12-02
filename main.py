@@ -1322,6 +1322,12 @@ class RedBorderOverlay(QMainWindow):
 
     def _handle_input_action(self, action_id):
         log_debug("INPUT", f"Unified input action triggered: {action_id}")
+        if action_id.startswith("plugin.") and hasattr(self, "input_manager") and self.input_manager:
+            try:
+                self.input_manager.trigger_dynamic_callback(action_id)
+            except Exception as e:
+                log_debug("INPUT_ERR", f"Plugin hotkey callback error ({action_id}): {e}")
+            return
         if action_id == "primary_overlay":
             self.signaler.trigger.emit(0)
         elif action_id.startswith("macro_"):

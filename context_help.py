@@ -9,6 +9,55 @@ from PyQt6.QtWidgets import (
 import theme_manager
 
 
+_PLUGIN_HELP_ENTRIES: dict[str, dict[str, tuple[str, str]]] = {}
+_PLUGIN_TOOLTIPS: dict[str, dict[str, str]] = {}
+
+
+def register_plugin_help(plugin_id: str, help_data: dict | None = None, tooltips_data: dict | None = None):
+    """Registers optional per-plugin help.json and tooltips.json entries in memory."""
+    if isinstance(help_data, dict):
+        parsed: dict[str, tuple[str, str]] = {}
+        for key, val in help_data.items():
+            if isinstance(val, dict) and "body" in val:
+                parsed[str(key).lower().strip()] = (str(val.get("title", key)), str(val["body"]))
+            elif isinstance(val, str):
+                parsed[str(key).lower().strip()] = (str(key), val)
+        if parsed:
+            _PLUGIN_HELP_ENTRIES[plugin_id] = parsed
+    if isinstance(tooltips_data, dict):
+        clean_tips = {str(k).lower().strip(): str(v) for k, v in tooltips_data.items() if str(v).strip()}
+        if clean_tips:
+            _PLUGIN_TOOLTIPS[plugin_id] = clean_tips
+
+
+def unregister_plugin_help(plugin_id: str):
+    """Removes a plugin's help and tooltip entries when unloaded."""
+    _PLUGIN_HELP_ENTRIES.pop(plugin_id, None)
+    _PLUGIN_TOOLTIPS.pop(plugin_id, None)
+
+
+def apply_plugin_tooltips(plugin_id: str, root_widget: QWidget | None):
+    """Applies tooltips from a plugin's tooltips.json to matching child widgets if unset."""
+    tips = _PLUGIN_TOOLTIPS.get(plugin_id)
+    if not tips or root_widget is None:
+        return
+    widgets = [root_widget] + list(root_widget.findChildren(QWidget))
+    for w in widgets:
+        if w.toolTip().strip():
+            continue
+        candidates = [w.objectName()]
+        if hasattr(w, "text") and callable(w.text):
+            try:
+                candidates.append(str(w.text()))
+            except Exception:
+                pass
+        for cand in candidates:
+            c_low = str(cand or "").lower().strip()
+            if c_low and c_low in tips:
+                w.setToolTip(tips[c_low])
+                break
+
+
 def load_context_help_db() -> dict:
     """
     Loads contextual help entries from external context_help.json files,
@@ -42,6 +91,8 @@ def load_context_help_db() -> dict:
                             merged[key.lower().strip()] = (key, val)
             except Exception:
                 pass
+    for p_entries in _PLUGIN_HELP_ENTRIES.values():
+        merged.update(p_entries)
     return merged
 
 

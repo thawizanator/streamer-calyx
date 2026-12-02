@@ -375,6 +375,61 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         self.assertTrue(is_plugin_allowed_for_role(m, "director"))
         self.assertTrue(is_plugin_allowed_for_role(m, "hybrid"))
 
+    def test_plugin_hotkey_conflict_and_unregister(self):
+        from input_manager import InputManager
+        mgr = InputManager()
+        # Use a core action binding to guarantee an active conflict
+        mgr.set_binding("primary_overlay", "keyboard", "ctrl+shift+f9")
+        try:
+            ok, conflict = mgr.register_dynamic_action(
+                "plugin.test_hk.trigger",
+                "Trigger Plugin",
+                default_key="ctrl+shift+f9",
+                callback=lambda: None,
+            )
+            self.assertFalse(ok)
+            self.assertIsNotNone(conflict)
+            self.assertEqual(conflict.get("id"), "primary_overlay")
+            self.assertEqual(mgr.bindings["plugin.test_hk.trigger"]["binding"], "")
+            self.assertFalse(mgr.bindings["plugin.test_hk.trigger"]["enabled"])
+
+            mgr.unregister_dynamic_actions_by_prefix("plugin.test_hk.")
+            ids = [a["id"] for a in mgr.get_action_definitions()]
+            self.assertNotIn("plugin.test_hk.trigger", ids)
+        finally:
+            mgr.unregister_dynamic_actions_by_prefix("plugin.test_hk.")
+
+    def test_plugin_help_and_tooltips_lifecycle(self):
+        import context_help
+        from PyQt6.QtWidgets import QApplication, QWidget, QPushButton
+
+        app = QApplication.instance() or QApplication([])
+        plugin_id = "test_help_plugin"
+        btn = QPushButton("Test")
+        btn.setObjectName("btn_plugin_action")
+        root = QWidget()
+        btn.setParent(root)
+
+        try:
+            context_help.register_plugin_help(
+                plugin_id,
+                help_data={"plugin_help_key": {"title": "Plugin Help", "body": "Helps!"}},
+                tooltips_data={"btn_plugin_action": "Plugin Tooltip"},
+            )
+            db = context_help.load_context_help_db()
+            self.assertIn("plugin_help_key", db)
+            self.assertEqual(db["plugin_help_key"], ("Plugin Help", "Helps!"))
+
+            context_help.apply_plugin_tooltips(plugin_id, root)
+            self.assertEqual(btn.toolTip(), "Plugin Tooltip")
+
+            context_help.unregister_plugin_help(plugin_id)
+            db_after = context_help.load_context_help_db()
+            self.assertNotIn("plugin_help_key", db_after)
+        finally:
+            context_help.unregister_plugin_help(plugin_id)
+            root.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

@@ -694,7 +694,8 @@ class HotkeysTab(QWidget):
             "Twitch Macros",
             "Stream Timing",
             "Trivia & Text",
-            "Stream Director"
+            "Stream Director",
+            "Plugins"
         ])
         self.combo_filter.setMinimumWidth(120)
         self.combo_filter.setMaximumWidth(140)
@@ -849,8 +850,9 @@ class HotkeysTab(QWidget):
 
         actions = self.input_mgr.get_action_definitions() if hasattr(self.input_mgr, "get_action_definitions") else self.input_mgr.ACTION_DEFINITIONS
 
-        # If cards already built, refresh their values
-        if self.cards:
+        # If cards already built and action set hasn't changed, refresh their values
+        action_ids = {act["id"] for act in actions}
+        if self.cards and set(self.cards.keys()) == action_ids:
             for act in actions:
                 act_id = act["id"]
                 if act_id in self.cards:
@@ -863,7 +865,8 @@ class HotkeysTab(QWidget):
                     self.cards[act_id].update_binding_info(b_info)
             return
 
-        # Build card widgets for the first time
+        # Build card widgets (first time or when plugin actions changed)
+        self.cards.clear()
         while self.cards_layout.count() > 0:
             item = self.cards_layout.takeAt(0)
             if item.widget():
@@ -885,6 +888,8 @@ class HotkeysTab(QWidget):
         self._on_filter_changed(self.combo_filter.currentText())
 
     def _is_action_visible_for_role(self, action_id: str) -> bool:
+        if action_id.startswith("plugin."):
+            return True
         role = getattr(self, "_role_profile", "streamer")
         sub = getattr(self, "_director_subrole", "p2p")
         if role in ("streamer", "hybrid"):

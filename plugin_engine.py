@@ -310,11 +310,30 @@ class CalyxAPI:
             }
         }
 
-    def register_hotkey(self, hotkey_str: str, callback: Callable[[], None]) -> bool:
+    def register_hotkey(self, hotkey_str: str, callback: Callable[[], None], action_name: str = "") -> bool:
         if not self.has_permission("hotkeys"):
             self.log(f"Permission denied: hotkeys ({hotkey_str})")
             return False
-        return self._manager.register_plugin_hotkey(self.plugin_id, hotkey_str, callback)
+        return self._manager.register_plugin_hotkey(self.plugin_id, hotkey_str, callback, action_name=action_name)
+
+    def register_hotkey_action(
+        self,
+        action_id: str,
+        name: str,
+        default_key: str = "",
+        callback: Optional[Callable[[], None]] = None,
+    ) -> bool:
+        """Registers a named hotkey action into the unified Hotkeys & Peripherals tab with conflict detection."""
+        if not self.has_permission("hotkeys"):
+            self.log(f"Permission denied: hotkeys ({action_id})")
+            return False
+        return self._manager.register_plugin_hotkey(
+            self.plugin_id,
+            default_key,
+            callback or (lambda: None),
+            action_id=action_id,
+            action_name=name,
+        )
 
     def get_slobs_client(self) -> Any:
         if not (self.has_permission("slobs_control") or self.has_permission("audio_ducking")):
@@ -559,11 +578,26 @@ class StarterPlugin(CalyxPluginBase):
 
         readme = (
             f"# {name}\n\n"
-            "1. Edit `plugin.json` and `main.py`.\n"
+            "1. Edit `plugin.json`, `main.py`, `help.json`, and `tooltips.json`.\n"
             "2. Open Streamer Calyx -> Plugins & Add-ons -> Export Folder as `.calyxplugin`.\n"
         )
         with open(os.path.join(target_dir, "README.md"), "w", encoding="utf-8") as f:
             f.write(readme)
+
+        help_json = {
+            name.lower(): {
+                "title": name,
+                "body": f"Help documentation for {name}. Shift+Right-Click any widget in this plugin to view its help card.",
+            }
+        }
+        with open(os.path.join(target_dir, "help.json"), "w", encoding="utf-8") as f:
+            json.dump(help_json, f, indent=2)
+
+        tooltips_json = {
+            "test overlay toast": f"Triggers an example overlay toast from {name}."
+        }
+        with open(os.path.join(target_dir, "tooltips.json"), "w", encoding="utf-8") as f:
+            json.dump(tooltips_json, f, indent=2)
         return True, target_dir
     except Exception as e:
         return False, str(e)
@@ -719,6 +753,10 @@ class PluginManager(QObject):
             instance.on_load(api)
             widget = instance.create_widget(self._settings_window)
 
+            # Optional per-plugin help.json & tooltips.json
+            if not info.get("builtin") and info.get("path"):
+                self._load_plugin_help_and_tooltips(plugin_id, info["path"], widget)
+
             info["instance"] = instance
             info["api"] = api
             info["widget"] = widget
@@ -760,6 +798,14 @@ class PluginManager(QObject):
                 keyboard.remove_hotkey(hk)
             except Exception:
                 pass
+        input_mgr = getattr(self.overlay, "input_manager", None) if self.overlay else None
+        if input_mgr and hasattr(input_mgr, "unregister_dynamic_actions_by_prefix"):
+            input_mgr.unregister_dynamic_actions_by_prefix(f"plugin.{plugin_id}.")
+        try:
+            from context_help import unregister_plugin_help
+            unregister_plugin_help(plugin_id)
+        except Exception:
+            pass
 
         inst = info.get("instance")
         if inst is not None:
@@ -1029,18 +1075,93 @@ class PluginManager(QObject):
             except Exception as e:
                 self._record_plugin_error(pid, f"event '{event_name}': {e}")
 
-    def register_plugin_hotkey(self, plugin_id: str, hotkey_str: str, callback: Callable[[], None]) -> bool:
+    def _load_plugin_help_and_tooltips(self, plugin_id: str, p_dir: str, widget: Optional[QWidget]):
+        try:
+            from context_help import apply_plugin_tooltips, register_plugin_help
+            help_data = None
+            tips_data = None
+            hp = os.path.join(p_dir, "help.json")
+            tp = os.path.join(p_dir, "tooltips.json")
+            if os.path.isfile(hp):
+                with open(hp, "r", encoding="utf-8") as f:
+                    help_data = json.load(f)
+            if os.path.isfile(tp):
+                with open(tp, "r", encoding="utf-8") as f:
+                    tips_data = json.load(f)
+            if help_data or tips_data:
+                register_plugin_help(plugin_id, help_data, tips_data)
+            if tips_data and widget is not None:
+                apply_plugin_tooltips(plugin_id, widget)
+        except Exception as e:
+            log_debug("PLUGIN_HELP", f"Could not load help/tooltips for {plugin_id}: {e}")
+
+    def register_plugin_hotkey(
+        self,
+        plugin_id: str,
+        hotkey_str: str,
+        callback: Callable[[], None],
+        action_id: str = "",
+        action_name: str = "",
+    ) -> bool:
+        def _guarded():
+            try:
+                callback()
+            except Exception as e:
+                self._record_plugin_error(plugin_id, f"hotkey '{hotkey_str}': {e}")
+
+        input_mgr = getattr(self.overlay, "input_manager", None) if self.overlay else None
+        if input_mgr and hasattr(input_mgr, "register_dynamic_action"):
+            p_info = self._registry.get(plugin_id, {})
+            p_name = p_info.get("manifest", {}).get("name", plugin_id)
+            slug = (action_id or hotkey_str or "action").strip().lower().replace(" ", "_")
+            full_id = f"plugin.{plugin_id}.{slug}"
+            disp_name = action_name or f"{p_name}: {hotkey_str or slug}"
+            ok, conflict = input_mgr.register_dynamic_action(
+                full_id,
+                disp_name,
+                default_key=hotkey_str or "",
+                callback=_guarded,
+                category="Plugins",
+            )
+            if not ok and conflict:
+                msg = (
+                    f"Plugin '{p_name}' hotkey '{hotkey_str}' conflicts with "
+                    f"'{conflict.get('name', conflict.get('id'))}'."
+                )
+                log_debug("PLUGIN_HOTKEY_CONFLICT", msg)
+                if self._settings_window is not None:
+                    try:
+                        from PyQt6.QtWidgets import QMessageBox
+                        box = QMessageBox(self._settings_window)
+                        box.setWindowTitle("Plugin Hotkey Conflict")
+                        box.setIcon(QMessageBox.Icon.Warning)
+                        box.setText(
+                            f"{msg}\n\nHow would you like to handle this?"
+                        )
+                        btn_rebind = box.addButton("Open Hotkeys Tab to Rebind", QMessageBox.ButtonRole.AcceptRole)
+                        btn_override = box.addButton("Use for Plugin (Disable Existing)", QMessageBox.ButtonRole.DestructiveRole)
+                        box.addButton("Keep Existing (Leave Plugin Unbound)", QMessageBox.ButtonRole.RejectRole)
+                        box.exec()
+                        clicked = box.clickedButton()
+                        if clicked == btn_override:
+                            input_mgr.clear_binding(conflict["id"])
+                            input_mgr.set_binding(full_id, "keyboard", hotkey_str, 0.0, True)
+                            ok = True
+                        elif clicked == btn_rebind and hasattr(self._settings_window, "set_view_index"):
+                            self._settings_window.set_view_index(8)
+                    except Exception:
+                        pass
+            if self._settings_window and hasattr(self._settings_window, "tab_hotkeys"):
+                try:
+                    self._settings_window.tab_hotkeys.populate_table()
+                except Exception:
+                    pass
+            return ok
+
         if not hotkey_str:
             return False
         try:
             import keyboard
-
-            def _guarded():
-                try:
-                    callback()
-                except Exception as e:
-                    self._record_plugin_error(plugin_id, f"hotkey '{hotkey_str}': {e}")
-
             handle = keyboard.add_hotkey(hotkey_str, _guarded)
             self._hotkey_hooks.setdefault(plugin_id, []).append(handle)
             return True
