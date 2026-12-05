@@ -1890,6 +1890,27 @@ class RedBorderOverlay(QMainWindow):
             pass
         self.app.quit()
 
+class WheelScrollGuard(QObject):
+    """Global Mouse-Wheel Guard: ignore wheel events on unfocused sliders/dropdowns and forward to parent scroll area."""
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel:
+            from PyQt6.QtWidgets import QSlider, QComboBox, QAbstractScrollArea
+            if isinstance(obj, (QSlider, QComboBox)):
+                if obj.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
+                    obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                if not obj.hasFocus():
+                    event.ignore()
+                    p = obj.parentWidget()
+                    while p is not None:
+                        if isinstance(p, QAbstractScrollArea):
+                            QApplication.sendEvent(p.viewport(), event)
+                            break
+                        p = p.parentWidget()
+                    return True
+        return False
+
+
 if __name__ == '__main__':
     # Ensure Windows Taskbar displays the application icon instead of Python's default icon
     if sys.platform == "win32":
@@ -1903,26 +1924,8 @@ if __name__ == '__main__':
     app = QApplication(sys.argv)
     app.setWindowIcon(get_app_icon())
 
-    # Global Slider Mouse-Wheel Guard: ignore wheel events on unfocused sliders across all tabs/windows
-    from PyQt6.QtWidgets import QSlider, QAbstractScrollArea
-    class _SliderWheelGuard(QObject):
-        def eventFilter(self, obj, event):
-            if event.type() == QEvent.Type.Wheel and isinstance(obj, QSlider):
-                if obj.focusPolicy() == Qt.FocusPolicy.NoFocus:
-                    obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                if not obj.hasFocus():
-                    event.ignore()
-                    p = obj.parentWidget()
-                    while p is not None:
-                        if isinstance(p, QAbstractScrollArea):
-                            QApplication.sendEvent(p.viewport(), event)
-                            break
-                        p = p.parentWidget()
-                    return True
-            return False
-
-    _slider_wheel_guard = _SliderWheelGuard(app)
-    app.installEventFilter(_slider_wheel_guard)
+    _wheel_scroll_guard = WheelScrollGuard(app)
+    app.installEventFilter(_wheel_scroll_guard)
 
     if not check_single_instance():
         msg = QMessageBox()

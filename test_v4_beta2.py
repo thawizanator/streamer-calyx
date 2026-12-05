@@ -474,6 +474,64 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         DirectorTab._dispatch_peer_chat_to_plugin(dt, "purplen3rd", "hello!")
         self.assertEqual(events, [("peer_chat_received", {"sender": "purplen3rd", "packet": "hello!"})])
 
+    def test_wheel_scroll_guard_blocks_unfocused_combo_and_slider(self):
+        import importlib.util
+        from PyQt6.QtWidgets import QApplication, QComboBox, QSlider, QScrollArea, QWidget, QVBoxLayout
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtCore import Qt, QPoint, QPointF
+
+        spec = importlib.util.spec_from_file_location("calyx_main", os.path.join(os.path.dirname(__file__), "main.py"))
+        calyx_main = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(calyx_main)
+        WheelScrollGuard = calyx_main.WheelScrollGuard
+
+        app = QApplication.instance() or QApplication([])
+        guard = WheelScrollGuard()
+        app.installEventFilter(guard)
+
+        scroll = QScrollArea()
+        container = QWidget()
+        lay = QVBoxLayout(container)
+        combo = QComboBox()
+        combo.addItems(["Opt A", "Opt B", "Opt C"])
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(0, 100)
+        slider.setValue(50)
+        lay.addWidget(combo)
+        lay.addWidget(slider)
+        scroll.setWidget(container)
+        try:
+            combo.clearFocus()
+            slider.clearFocus()
+            ev_combo = QWheelEvent(
+                QPointF(5, 5),
+                QPointF(5, 5),
+                QPoint(0, -120),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(combo, ev_combo)
+            self.assertEqual(combo.currentIndex(), 0)
+
+            ev_slider = QWheelEvent(
+                QPointF(5, 5),
+                QPointF(5, 5),
+                QPoint(0, -120),
+                QPoint(0, -120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            QApplication.sendEvent(slider, ev_slider)
+            self.assertEqual(slider.value(), 50)
+        finally:
+            app.removeEventFilter(guard)
+            scroll.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
