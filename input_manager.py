@@ -10,11 +10,19 @@ import time
 import json
 import ctypes
 from ctypes import wintypes, WINFUNCTYPE
-from PyQt6.QtCore import QObject, QThread, pyqtSignal, QTimer
+from PyQt6.QtCore import QObject, QThread, pyqtSignal, QTimer, QCoreApplication, QAbstractNativeEventFilter
 from debug_logger import log_debug
 
 # Windows User32 for mouse and keyboard modifier polling
 user32 = ctypes.windll.user32 if sys.platform == "win32" else None
+if user32 is not None:
+    try:
+        user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+        user32.RegisterHotKey.restype = wintypes.BOOL
+        user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.UnregisterHotKey.restype = wintypes.BOOL
+    except Exception:
+        pass
 
 # Load Windows XInput library dynamically
 xinput = None
@@ -83,6 +91,234 @@ VK_CONTROL = 0x11
 VK_SHIFT = 0x10
 VK_MENU = 0x12  # Alt
 
+WM_HOTKEY = 0x0312
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+
+_WIN32_MOD_MAP = {
+    "ctrl": MOD_CONTROL,
+    "control": MOD_CONTROL,
+    "left ctrl": MOD_CONTROL,
+    "right ctrl": MOD_CONTROL,
+    "alt": MOD_ALT,
+    "left alt": MOD_ALT,
+    "right alt": MOD_ALT,
+    "shift": MOD_SHIFT,
+    "left shift": MOD_SHIFT,
+    "right shift": MOD_SHIFT,
+    "win": MOD_WIN,
+    "windows": MOD_WIN,
+    "meta": MOD_WIN,
+    "super": MOD_WIN,
+}
+
+_WIN32_VK_MAP = {
+    "space": [0x20],
+    "enter": [0x0D],
+    "return": [0x0D],
+    "tab": [0x09],
+    "esc": [0x1B],
+    "escape": [0x1B],
+    "backspace": [0x08],
+    "delete": [0x2E],
+    "del": [0x2E],
+    "insert": [0x2D],
+    "ins": [0x2D],
+    "home": [0x24],
+    "end": [0x23],
+    "page up": [0x21],
+    "pageup": [0x21],
+    "page down": [0x22],
+    "pagedown": [0x22],
+    "up": [0x26],
+    "down": [0x28],
+    "left": [0x25],
+    "right": [0x27],
+    "caps lock": [0x14],
+    "capslock": [0x14],
+    "num lock": [0x90],
+    "numlock": [0x90],
+    "scroll lock": [0x91],
+    "scrolllock": [0x91],
+    "pause": [0x13],
+    "print screen": [0x2C],
+    "printscreen": [0x2C],
+    "snapshot": [0x2C],
+    "add": [0x6B, 0xBB],
+    "plus": [0xBB, 0x6B],
+    "num +": [0x6B],
+    "=": [0xBB],
+    "equal": [0xBB],
+    "subtract": [0xBD, 0x6D],
+    "minus": [0xBD, 0x6D],
+    "num -": [0x6D],
+    "-": [0xBD, 0x6D],
+    "multiply": [0x6A],
+    "asterisk": [0x6A],
+    "star": [0x6A],
+    "num *": [0x6A],
+    "*": [0x6A],
+    "divide": [0xBF, 0x6F],
+    "num /": [0x6F],
+    "/": [0xBF, 0x6F],
+    "slash": [0xBF],
+    ",": [0xBC],
+    "comma": [0xBC],
+    ".": [0xBE],
+    "period": [0xBE],
+    "decimal": [0x6E],
+    ";": [0xBA],
+    "semicolon": [0xBA],
+    "'": [0xDE],
+    "apostrophe": [0xDE],
+    "[": [0xDB],
+    "]": [0xDD],
+    "\\": [0xDC],
+    "backslash": [0xDC],
+    "`": [0xC0],
+    "grave": [0xC0],
+    "volume up": [0xAF],
+    "volume down": [0xAE],
+    "volume mute": [0xAD],
+    "play/pause media": [0xB3],
+    "play/pause": [0xB3],
+    "next track": [0xB0],
+    "previous track": [0xB1],
+    "stop media": [0xB2],
+}
+for _ch in "abcdefghijklmnopqrstuvwxyz":
+    _WIN32_VK_MAP[_ch] = [ord(_ch.upper())]
+for _d in "0123456789":
+    _WIN32_VK_MAP[_d] = [ord(_d)]
+    _WIN32_VK_MAP[f"numpad{_d}"] = [0x60 + int(_d)]
+    _WIN32_VK_MAP[f"num {_d}"] = [0x60 + int(_d)]
+for _fn in range(1, 25):
+    _WIN32_VK_MAP[f"f{_fn}"] = [0x70 + (_fn - 1)]
+
+
+def parse_win32_hotkey(hotkey_str: str):
+    """
+    Parses a hotkey string (e.g. 'ctrl+add', 'ctrl+shift+/') into
+    (fsModifiers, [vk_code, ...]) for Win32 RegisterHotKey.
+    Returns None if the chord cannot be represented via RegisterHotKey.
+    """
+    if not hotkey_str or not isinstance(hotkey_str, str):
+        return None
+    raw = hotkey_str.strip().lower()
+    if not raw or raw in {"not set", "set hotkey...", "press key...", "press key(s)..."}:
+        return None
+
+    # Normalize trailing '++' (e.g. 'ctrl++') into '+plus'
+    if raw.endswith("++"):
+        raw = raw[:-1] + "plus"
+    parts = [p.strip() for p in raw.split("+") if p.strip()]
+    if not parts:
+        return None
+
+    mods = 0
+    keys = []
+    for part in parts:
+        if part in _WIN32_MOD_MAP:
+            mods |= _WIN32_MOD_MAP[part]
+        else:
+            keys.append(part)
+
+    if len(keys) != 1:
+        return None
+
+    vks = _WIN32_VK_MAP.get(keys[0])
+    if not vks:
+        return None
+    return mods, list(dict.fromkeys(vks))
+
+
+class Win32GlobalHotkeyDispatcher(QAbstractNativeEventFilter):
+    """
+    Native Win32 RegisterHotKey dispatcher using Qt's nativeEventFilter (WM_HOTKEY).
+    Avoids WH_KEYBOARD_LL global keylogger hooks and eliminates AV false positives.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._next_id = 0x1000
+        self._callbacks = {}  # hotkey_id -> callable
+        self._filter_installed = False
+
+    def ensure_installed(self):
+        if self._filter_installed:
+            return
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.installNativeEventFilter(self)
+            self._filter_installed = True
+
+    def register(self, hotkey_str: str, callback) -> list:
+        if sys.platform != "win32" or not user32:
+            return []
+        parsed = parse_win32_hotkey(hotkey_str)
+        if not parsed:
+            return []
+        self.ensure_installed()
+        mods, vks = parsed
+        ids = []
+        for vk in vks:
+            hk_id = self._allocate_id()
+            ok = bool(user32.RegisterHotKey(None, hk_id, mods | MOD_NOREPEAT, vk))
+            if not ok:
+                ok = bool(user32.RegisterHotKey(None, hk_id, mods, vk))
+            if ok:
+                self._callbacks[hk_id] = callback
+                ids.append(hk_id)
+        return ids
+
+    def _allocate_id(self) -> int:
+        # Win32 RegisterHotKey application IDs must remain in 0x0000..0xBFFF
+        for _ in range(0xB000):
+            if self._next_id >= 0xBFFF:
+                self._next_id = 0x1000
+            candidate = self._next_id
+            self._next_id += 1
+            if candidate not in self._callbacks:
+                return candidate
+        return 0x1000
+
+    def unregister(self, hk_ids) -> None:
+        if not hk_ids:
+            return
+        for hk_id in list(hk_ids):
+            self._callbacks.pop(hk_id, None)
+            if sys.platform == "win32" and user32:
+                try:
+                    user32.UnregisterHotKey(None, int(hk_id))
+                except Exception:
+                    pass
+
+    def nativeEventFilter(self, eventType, message):
+        try:
+            if eventType == b"windows_generic_MSG":
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == WM_HOTKEY:
+                    cb = self._callbacks.get(int(msg.wParam))
+                    if cb:
+                        cb()
+                        return True, 0
+        except Exception:
+            pass
+        return False, 0
+
+
+_GLOBAL_HOTKEY_DISPATCHER = None
+
+
+def get_global_hotkey_dispatcher() -> Win32GlobalHotkeyDispatcher:
+    global _GLOBAL_HOTKEY_DISPATCHER
+    if _GLOBAL_HOTKEY_DISPATCHER is None:
+        _GLOBAL_HOTKEY_DISPATCHER = Win32GlobalHotkeyDispatcher()
+    return _GLOBAL_HOTKEY_DISPATCHER
+
 
 BUTTON_PRIORITY = {
     # Keyboard modifiers
@@ -150,10 +386,16 @@ class PeripheralWorker(QThread):
         # HUD throttling state
         self._last_hud_state = {}
         self._hud_tick = 0
+        self._has_mouse_bindings = False
 
     def update_bindings(self, bindings):
         """Thread-safe update of active bindings."""
-        self._bindings = dict(bindings)
+        bmap = dict(bindings)
+        self._bindings = bmap
+        self._has_mouse_bindings = any(
+            b.get("enabled", True) and b.get("device") == "mouse"
+            for b in bmap.values()
+        )
 
     def set_recording_mode(self, enabled):
         self.recording_mode = bool(enabled)
@@ -223,8 +465,9 @@ class PeripheralWorker(QThread):
                             self.gamepad_status_signal.emit(slot, False, [], 0, 0)
                             self._last_gamepad_state[slot] = ""
             
-            # 2. POLL MOUSE BUTTONS
-            if user32:
+            # 2. POLL MOUSE BUTTONS ONLY WHEN MOUSE BINDINGS OR RECORDING MODE ACTIVE
+            # (Avoids unnecessary continuous GetAsyncKeyState polling when no mouse shortcuts exist)
+            if user32 and (self.recording_mode or self._has_mouse_bindings):
                 ctrl = (user32.GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
                 shift = (user32.GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0
                 alt = (user32.GetAsyncKeyState(VK_MENU) & 0x8000) != 0
@@ -677,13 +920,12 @@ class InputManager(QObject):
         return False
 
     def _sync_keyboard_hooks(self):
-        """Re-registers keyboard hooks using python's keyboard library with dual-alias support."""
-        try:
-            import keyboard
-        except ImportError:
-            return
-
+        """
+        Registers global keyboard shortcuts via Win32 RegisterHotKey (no WH_KEYBOARD_LL
+        keylogger hook) without importing the `keyboard` hook library.
+        """
         self.unbind_all_keyboard()
+        dispatcher = get_global_hotkey_dispatcher()
 
         for action_id, b in self.bindings.items():
             if not b.get("enabled", True) or b.get("device") != "keyboard":
@@ -692,34 +934,20 @@ class InputManager(QObject):
             if not k_str or k_str.lower() in ["not set", "set hotkey...", "press key...", "press key(s)..."]:
                 continue
 
-            # Dual-alias normalization: allow both 'ctrl+add' and 'ctrl+plus', and map 'divide' -> '/'
-            if "+divide" in k_str.lower():
-                k_str = k_str.lower().replace("+divide", "+/")
-            elif k_str.lower() == "divide":
-                k_str = "/"
-            keys_to_bind = [k_str]
-            k_lower = k_str.lower()
-            if "+add" in k_lower:
-                keys_to_bind.append(k_lower.replace("+add", "+plus"))
-            elif "++" in k_lower:
-                keys_to_bind = [k_lower.replace("++", "+plus"), k_lower.replace("++", "+add")]
-            elif "+plus" in k_lower:
-                keys_to_bind.append(k_lower.replace("+plus", "+add"))
+            if sys.platform == "win32" and parse_win32_hotkey(k_str):
+                def make_callback(aid=action_id, key_name=k_str):
+                    return lambda: self._on_keyboard_triggered(aid, key_name)
 
-            registered = []
-            for candidate in set(keys_to_bind):
-                try:
-                    def make_callback(aid=action_id, key_name=candidate):
-                        return lambda: self._on_keyboard_triggered(aid, key_name)
-
-                    keyboard.add_hotkey(candidate, make_callback(action_id, candidate))
-                    registered.append(candidate)
-                    log_debug("INPUT", f"Successfully registered keyboard hook: action='{action_id}', key='{candidate}'")
-                except Exception as e:
-                    log_debug("INPUT_ERR", f"Could not bind keyboard shortcut '{candidate}' for {action_id}: {e}")
-
-            if registered:
-                self.bound_keyboard_hooks[action_id] = registered
+                hk_ids = dispatcher.register(k_str, make_callback(action_id, k_str))
+                if hk_ids:
+                    self.bound_keyboard_hooks[action_id] = hk_ids
+                    log_debug("INPUT", f"Registered native Win32 RegisterHotKey: action='{action_id}', key='{k_str}', ids={hk_ids}")
+                else:
+                    log_debug("INPUT_ERR", f"RegisterHotKey declined '{k_str}' for {action_id} (likely bound by another app)")
+            elif sys.platform == "win32":
+                log_debug("INPUT_ERR", f"Unsupported Win32 hotkey chord '{k_str}' for {action_id} (skipped to avoid WH_KEYBOARD_LL hook)")
+            else:
+                log_debug("INPUT", f"Deferred non-Windows global hotkey '{k_str}' for {action_id}")
 
     def _on_keyboard_triggered(self, action_id, key_name):
         now = time.time()
@@ -734,23 +962,22 @@ class InputManager(QObject):
         self.trigger_action.emit(action_id)
 
     def unbind_all_keyboard(self):
-        try:
-            import keyboard
-            for aid, hooks in list(self.bound_keyboard_hooks.items()):
-                if isinstance(hooks, list):
-                    for k_str in hooks:
-                        try:
-                            keyboard.remove_hotkey(k_str)
-                        except Exception:
-                            pass
-                else:
+        dispatcher = get_global_hotkey_dispatcher()
+        kb_mod = sys.modules.get("keyboard")
+        for aid, hooks in list(self.bound_keyboard_hooks.items()):
+            if not isinstance(hooks, list):
+                hooks = [hooks]
+            int_ids = [h for h in hooks if isinstance(h, int)]
+            str_keys = [h for h in hooks if isinstance(h, str)]
+            if int_ids:
+                dispatcher.unregister(int_ids)
+            if str_keys and kb_mod is not None:
+                for k_str in str_keys:
                     try:
-                        keyboard.remove_hotkey(hooks)
+                        kb_mod.remove_hotkey(k_str)
                     except Exception:
                         pass
-            self.bound_keyboard_hooks.clear()
-        except Exception:
-            pass
+        self.bound_keyboard_hooks.clear()
 
     def _on_peripheral_action(self, action_id):
         """Dispatches action triggered by mouse or gamepad."""

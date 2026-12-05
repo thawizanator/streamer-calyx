@@ -8,8 +8,31 @@ import urllib.error
 from PyQt6.QtCore import QThread, pyqtSignal
 
 CURRENT_VERSION = "4.0.0-beta.2"
-BUILD_COMMIT = "9235858"
-BUILD_DATE = "2026-11-28"
+BUILD_COMMIT = "d91f99f"
+BUILD_DATE = "2026-12-04"
+
+def _load_frozen_build_meta():
+    """Loads optional build_meta.json bundled during frozen release builds."""
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "build_meta.json"))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_meta.json"))
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                return str(data.get("commit", "") or ""), str(data.get("date", "") or "")
+            except Exception:
+                pass
+    return "", ""
+
+_meta_commit, _meta_date = _load_frozen_build_meta()
+if _meta_commit:
+    BUILD_COMMIT = _meta_commit
+if _meta_date:
+    BUILD_DATE = _meta_date
 
 _cached_build_commit = None
 
@@ -113,6 +136,24 @@ def parse_version(v_str):
 def is_newer_version(latest_tag, current_ver=CURRENT_VERSION):
     return parse_version(latest_tag) > parse_version(current_ver)
 
+def _select_release_asset_url(assets) -> str:
+    """Selects the most appropriate release asset URL for the current platform."""
+    if sys.platform == "win32":
+        exts = (".exe",)
+    else:
+        exts = (".appimage", ".deb", ".tar.gz")
+    fallback = ""
+    for asset in assets or []:
+        name = str(asset.get("name", "")).lower()
+        url = asset.get("browser_download_url", "")
+        if any(name.endswith(ext) for ext in exts):
+            if not fallback:
+                fallback = url
+            if "streamercalyx" in name or "hotkeyoverlayalert" in name:
+                return url
+    return fallback
+
+
 class UpdateCheckWorker(QThread):
     update_available = pyqtSignal(str, str, str, str)  # latest_tag, release_url, download_url, release_notes
     up_to_date = pyqtSignal(str, str)                  # current_version, latest_channel_version
@@ -141,13 +182,7 @@ class UpdateCheckWorker(QThread):
                     tag_name = newest.get("tag_name", "")
                     release_url = newest.get("html_url", "")
                     notes = newest.get("body", "")
-                    download_url = ""
-                    for asset in newest.get("assets", []):
-                        name = asset.get("name", "").lower()
-                        if name.endswith(".exe"):
-                            download_url = asset.get("browser_download_url", "")
-                            if "streamercalyx" in name or "hotkeyoverlayalert" in name:
-                                break
+                    download_url = _select_release_asset_url(newest.get("assets", []))
                     if is_newer_version(tag_name, self.current_version):
                         self.update_available.emit(tag_name, release_url, download_url, notes)
                     else:
@@ -161,13 +196,7 @@ class UpdateCheckWorker(QThread):
                     tag_name = data.get("tag_name", "")
                     release_url = data.get("html_url", "")
                     notes = data.get("body", "")
-                    download_url = ""
-                    for asset in data.get("assets", []):
-                        name = asset.get("name", "").lower()
-                        if name.endswith(".exe"):
-                            download_url = asset.get("browser_download_url", "")
-                            if "streamercalyx" in name or "hotkeyoverlayalert" in name:
-                                break
+                    download_url = _select_release_asset_url(data.get("assets", []))
                     if is_newer_version(tag_name, self.current_version):
                         self.update_available.emit(tag_name, release_url, download_url, notes)
                     else:
@@ -220,173 +249,91 @@ class DownloadWorker(QThread):
         except Exception as e:
             self.error.emit(str(e))
 
-def apply_update_and_restart(downloaded_exe, current_exe=None):
-    """
-    Spawns a detached background process to replace the running executable
-    and relaunch the new version, then signals the application to exit.
-    Cleans PyInstaller-specific environment variables (_MEIPASS2, PYTHONPATH, PYTHONHOME)
-    to ensure the new executable extracts its own runtime cleanly.
-    """
-    if not current_exe:
-        current_exe = sys.executable
+def _is_nsis_installer(exe_path: str) -> bool:
+    """Detects whether a downloaded executable is an NSIS setup installer."""
+    name = os.path.basename(exe_path or "").lower()
+    if "setup" in name or "installer" in name:
+        return True
+    try:
+        with open(exe_path, "rb") as f:
+            chunk = f.read(262144)
+        return b"NullsoftInst" in chunk
+    except Exception:
+        return False
 
-    # If running from python script rather than frozen executable:
-    if not getattr(sys, "frozen", False):
-        return False, "Application is running from Python source, not a standalone binary."
 
-    updater_ps1 = os.path.join(os.path.dirname(downloaded_exe), "apply_update.ps1")
-    parent_pid = os.getpid()
-
-    # Escape single quotes in paths for PowerShell
-    safe_downloaded = downloaded_exe.replace("'", "''")
-    safe_current = current_exe.replace("'", "''")
-    safe_updater_ps1 = updater_ps1.replace("'", "''")
-
-    updater_log = os.path.join(os.path.dirname(downloaded_exe), "updater_log.txt")
-    safe_updater_log = updater_log.replace("'", "''")
-
-    script_content = f"""
-$logPath = '{safe_updater_log}'
-function Log-Update($msg) {{
-    $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss.fff"
-    "[$ts] $msg" | Out-File -FilePath $logPath -Append -Encoding utf8
-}}
-
-Log-Update "--- Updater Script Started ---"
-Log-Update "Target parent PID: {parent_pid}"
-Log-Update "Downloaded: '{safe_downloaded}'"
-Log-Update "Current: '{safe_current}'"
-
-$parentPid = {parent_pid}
-if ($parentPid) {{
-    try {{
-        $proc = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
-        if ($proc) {{
-            Log-Update "Waiting for parent PID $parentPid to exit..."
-            $proc.WaitForExit(10000)
-            Log-Update "Parent PID $parentPid exit wait completed."
-        }}
-    }} catch {{
-        Log-Update "Error waiting for parent PID: $_"
-    }}
-}}
-
-# Wait for ALL instances of StreamerCalyx or HotKeyOverlayAlert to fully terminate
-$maxWait = 10
-while ($maxWait -gt 0) {{
-    $running = Get-Process -Name "StreamerCalyx", "HotKeyOverlayAlert" -ErrorAction SilentlyContinue
-    if (-not $running) {{ break }}
-    Log-Update "Waiting for running application instances to terminate ($maxWait remaining)..."
-    Start-Sleep -Milliseconds 500
-    $maxWait--
-}}
-
-# If any lingering instance (such as an antivirus-suspended bootloader) is still alive, forcefully terminate it
-$lingering = Get-Process -Name "StreamerCalyx", "HotKeyOverlayAlert" -ErrorAction SilentlyContinue
-if ($lingering) {{
-    Log-Update "Forcefully terminating lingering application instance(s)..."
-    $lingering | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
-}}
-
-# Clean any lingering stale app.lock file
-$lockFile = "$env:APPDATA\\StreamerCalyx\\app.lock"
-if (Test-Path -LiteralPath $lockFile) {{
-    Log-Update "Removing stale app.lock file..."
-    Remove-Item -LiteralPath $lockFile -Force -ErrorAction SilentlyContinue
-}}
-$legacyLockFile = "$env:APPDATA\\ThaWizanator_Overlay\\app.lock"
-if (Test-Path -LiteralPath $legacyLockFile) {{
-    Remove-Item -LiteralPath $legacyLockFile -Force -ErrorAction SilentlyContinue
-}}
-
-# Grace period for Windows OS and Defender filesystem release
-Start-Sleep -Seconds 2
-
-$replaced = $false
-for ($i = 0; $i -lt 15; $i++) {{
-    try {{
-        Log-Update "Attempting to replace executable (attempt $($i+1))..."
-        Move-Item -LiteralPath '{safe_downloaded}' -Destination '{safe_current}' -Force
-        $replaced = $true
-        Log-Update "Executable replaced successfully!"
-        break
-    }} catch {{
-        Log-Update "Replace attempt failed: $_"
-        Start-Sleep -Seconds 1
-    }}
-}}
-
-# Purge any PyInstaller, Qt, and Python environment leaks
-Log-Update "Purging PyInstaller and Qt environment variables..."
-Get-ChildItem Env: | Where-Object {{ $_.Name -like '_PYI*' -or $_.Name -like '_MEI*' -or $_.Name -like 'QT_*' -or $_.Name -like 'QML2_*' }} | ForEach-Object {{
-    Remove-Item -LiteralPath "Env:\\$($_.Name)" -ErrorAction SilentlyContinue
-    [System.Environment]::SetEnvironmentVariable($_.Name, $null, 'Process')
-}}
-
-$env:PYTHONPATH = $null
-$env:PYTHONHOME = $null
-[System.Environment]::SetEnvironmentVariable('PYTHONPATH', $null, 'Process')
-[System.Environment]::SetEnvironmentVariable('PYTHONHOME', $null, 'Process')
-
-# Strip old _MEI temporary paths from PATH
-$cleanPath = (($env:PATH -split ';') | Where-Object {{ $_ -and ($_ -notmatch '_MEI') }}) -join ';'
-$env:PATH = $cleanPath
-[System.Environment]::SetEnvironmentVariable('PATH', $cleanPath, 'Process')
-
-# Signal PyInstaller bootloader to treat this as a fresh top-level process
-$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
-[System.Environment]::SetEnvironmentVariable('PYINSTALLER_RESET_ENVIRONMENT', '1', 'Process')
-
-if ($replaced) {{
-    Log-Update "Relaunching updated executable: '{safe_current}'"
-    Start-Sleep -Seconds 1
-    $workingDir = Split-Path -Parent '{safe_current}'
-    $started = Start-Process -FilePath '{safe_current}' -WorkingDirectory $workingDir -PassThru
-    Log-Update "Relaunched process PID: $($started.Id)"
-}} else {{
-    Log-Update "ERROR: Executable was not replaced, aborting relaunch."
-}}
-
-Log-Update "Cleaning up updater script..."
-Remove-Item -LiteralPath '{safe_updater_ps1}' -Force -ErrorAction SilentlyContinue
-Log-Update "--- Updater Script Complete ---"
-"""
-    with open(updater_ps1, "w", encoding="utf-8") as f:
-        f.write(script_content)
-
+def _clean_pyinstaller_env() -> dict:
     clean_env = os.environ.copy()
     for key in list(clean_env.keys()):
         k_upper = key.upper()
         if k_upper.startswith(("_PYI", "_MEI", "QT_", "QML2_")) or k_upper in ("PYTHONPATH", "PYTHONHOME"):
             clean_env.pop(key, None)
     clean_env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-
-    # Also clean _MEI from PATH in clean_env
     path_dirs = clean_env.get("PATH", "").split(os.pathsep)
     clean_env["PATH"] = os.pathsep.join([d for d in path_dirs if "_MEI" not in d.upper()])
+    return clean_env
 
-    cmd = [
-        "powershell.exe",
-        "-NoProfile",
-        "-WindowStyle", "Hidden",
-        "-ExecutionPolicy", "Bypass",
-        "-File", updater_ps1
-    ]
 
-    # Windows: run completely hidden in background without a console window.
-    # Do NOT pass DETACHED_PROCESS to powershell.exe as it breaks console subsystem initialization.
-    creationflags = 0
+def apply_update_and_restart(downloaded_exe, current_exe=None):
+    """
+    Applies a downloaded update cleanly:
+    - If the asset is the signed NSIS Setup installer, launches it directly so the
+      installer can cleanly close/upgrade the onedir installation.
+    - Otherwise (standalone portable build), performs a clean post-exit swap.
+    Cleans PyInstaller-specific environment variables (_MEIPASS2, PYTHONPATH, PYTHONHOME).
+    """
+    if not current_exe:
+        current_exe = sys.executable
+
+    if not getattr(sys, "frozen", False):
+        return False, "Application is running from Python source, not a standalone binary."
+
+    if not downloaded_exe or not os.path.exists(downloaded_exe):
+        return False, "Downloaded update file could not be found."
+
+    clean_env = _clean_pyinstaller_env()
+
+    if _is_nsis_installer(downloaded_exe):
+        try:
+            subprocess.Popen(
+                [downloaded_exe],
+                env=clean_env,
+                cwd=os.path.dirname(downloaded_exe),
+                close_fds=True,
+            )
+            return True, "Update installer launched"
+        except Exception as e:
+            return False, f"Failed to launch update installer: {e}"
+
+    # Standalone binary swap via standard batch helper (avoids hidden PowerShell bypass heuristics)
     if sys.platform == "win32":
-        creationflags = subprocess.CREATE_NO_WINDOW
+        batch_path = os.path.join(os.path.dirname(downloaded_exe), "apply_update.cmd")
+        work_dir = os.path.dirname(current_exe)
+        script_content = (
+            "@echo off\r\n"
+            "timeout /t 2 /nobreak >nul\r\n"
+            f'move /y "{downloaded_exe}" "{current_exe}" >nul 2>&1\r\n'
+            f'if exist "{current_exe}" start "" /d "{work_dir}" "{current_exe}"\r\n'
+            'del "%~f0" >nul 2>&1\r\n'
+        )
+        with open(batch_path, "w", encoding="utf-8") as f:
+            f.write(script_content)
+        subprocess.Popen(
+            ["cmd.exe", "/c", batch_path],
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return True, "Update scheduled"
 
-    subprocess.Popen(
-        cmd,
-        env=clean_env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=creationflags
-    )
-    return True, "Update scheduled"
+    # Linux / POSIX replacement
+    try:
+        os.chmod(downloaded_exe, 0o755)
+        os.replace(downloaded_exe, current_exe)
+        subprocess.Popen([current_exe], env=clean_env, cwd=os.path.dirname(current_exe), close_fds=True)
+        return True, "Update applied"
+    except Exception as e:
+        return False, f"Failed to apply update: {e}"
 

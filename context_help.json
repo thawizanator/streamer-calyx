@@ -50,5 +50,1025 @@
   "hotkeys": {
     "title": "Unified Hotkeys & Peripherals",
     "body": "Central binding manager for keyboard chords, Mouse 3/4/5, and XInput gamepads. Supports hold thresholds and multi-button release shielding. Changes sync two-way with individual tabs."
+  },
+  "go for launch": {
+    "title": "Go For Launch Button",
+    "body": "Your pre-flight broadcast checklist and 1-Click 'GO FOR LAUNCH' trigger.\n\nVerifies OBS/Streamlabs connection, starts Chronos timers, enables Rotating Text, and takes your stream live in one action.\n\nTip: Make sure you have reviewed your options before clicking so that you have everything you want to happen or not to happen."
+  },
+  "main & streaming mode": {
+    "title": "Main & Streaming Mode",
+    "body": "Choose Streamer or Content Creator mode, set the highlight hotkey and use the Moments Logger."
+  },
+  "alert overlay": {
+    "title": "Alert Overlay Styles",
+    "body": "Customize border color, thickness, opacity and flashing effects."
+  },
+  "twitch channel": {
+    "title": "Twitch Channel & Macros",
+    "body": "Link Twitch and create up to four chat macro hotkeys."
+  },
+  "system diagnostics": {
+    "title": "System & Updates",
+    "body": "Updates, release channel, startup, theme and diagnostics."
+  },
+  "logs & diagnostics": {
+    "title": "Logs & Diagnostics",
+    "body": "Inspect logs, run audio diagnostics and submit bug reports."
+  },
+  "about streamer calyx": {
+    "title": "About Streamer Calyx",
+    "body": "Version info, lore, links and support options."
+  },
+  "multi-platform": {
+    "title": "Multi-Platform Gateway",
+    "body": "Dispatch titles, markers and announcements to Twitch, YouTube and Kick."
+  },
+  "plugins & add-ons": {
+    "title": "Plugins & Add-ons",
+    "body": "Manage built-in and third-party plugins."
+  },
+  "help & documentation": {
+    "title": "Help & Documentation",
+    "body": "Shift + Right-Click any control for a What is this? card."
+  },
+  "maintab.chk_streamer": {
+    "title": "Streamer Mode",
+    "body": "Master switch for live broadcasting features. When ON it unlocks Auto-Clip audio monitoring, Stream Director remote co-hosting, Twitch Stream Markers and the in-game border overlays.\n\nTip: Turn this OFF when you are not live to pause background audio capture and save CPU."
+  },
+  "maintab.chk_content_creator": {
+    "title": "Content Creator Mode",
+    "body": "Unlocks Auto-Clip and the timestamped Recording Moments Logger for offline video production. No Twitch login or live stream is required.\n\nTip: Use this when you record gameplay for YouTube edits. You can enable it together with Streamer Mode."
+  },
+  "maintab.chk_enable_primary_hk": {
+    "title": "Enable Primary Highlight Hotkey",
+    "body": "Turns the global monitor-highlight shortcut on or off. While off, the hotkey is released so other apps and games can use that key combo.\n\nTip: Disable it if the shortcut conflicts with an in-game keybind."
+  },
+  "maintab.btn_change_hk": {
+    "title": "Change Hotkey",
+    "body": "Opens the shortcut recorder. Press the keyboard chord, mouse side button or gamepad combo you want. The binding stays synced with the Unified Hotkeys & Peripherals page.\n\nTip: Pick a combo you will not press by accident during gameplay, such as Ctrl+Numpad keys."
+  },
+  "maintab.btn_reset_hk": {
+    "title": "Reset Default Hotkey",
+    "body": "Puts the primary highlight shortcut back to the factory default of Ctrl + Numpad Plus."
+  },
+  "maintab.btn_set_moment_hk": {
+    "title": "Set Bookmark Hotkey",
+    "body": "Assign the shortcut that instantly logs a bookmark with your elapsed session time and active game or window title into recording_moments.txt and recording_moments.json. Syncs with the Hotkeys page.\n\nTip: Press it right after something awesome happens so you can find the spot fast while editing."
+  },
+  "maintab.btn_drop_moment": {
+    "title": "Drop Moment Now",
+    "body": "Manually adds a bookmark at the current session time, same as pressing the bookmark hotkey."
+  },
+  "maintab.btn_open_moments": {
+    "title": "Open Moments Log",
+    "body": "Opens the human-readable moments log so you can copy timestamps into your video editor."
+  },
+  "maintab.btn_reset_moments_clock": {
+    "title": "Reset Clock",
+    "body": "Restarts the elapsed-time clock used to stamp moments. Press it at the moment your recording starts so timestamps line up with the video.\n\nTip: Reset the clock exactly when you press Record in OBS or Streamlabs."
+  },
+  "monitortab.monitor_combo": {
+    "title": "Target Monitor",
+    "body": "Selects the physical display that flashes when the highlight hotkey or an Auto-Clip peak fires.\n\nTip: Use Identify Displays first if you are not sure which screen is which number."
+  },
+  "monitortab.btn_identify": {
+    "title": "Identify Displays",
+    "body": "Shows numbered badges on each monitor so you can match Windows display numbers to your screens."
+  },
+  "monitortab.btn_test_highlight": {
+    "title": "Test Highlight on Target",
+    "body": "Previews the border on the target monitor to verify alignment, color and thickness."
+  },
+  "monitortab.combo_dpi": {
+    "title": "DPI Scaling Mode",
+    "body": "System Aware avoids resizing glitches when screens have different scaling. Per-Monitor V2 gives crisper scaling but can misplace overlays on mixed setups.\n\nTip: If the border is misaligned or offset, try System Aware and restart the app."
+  },
+  "alertoverlaytab.btn_color": {
+    "title": "Border Color Swatch",
+    "body": "The swatch previews the border highlight color. Click it to open the color picker."
+  },
+  "alertoverlaytab.btn_pick_text": {
+    "title": "Select Color",
+    "body": "Choose any custom color for the monitor highlight border.\n\nTip: Bright high-contrast colors such as magenta or lime are easy to spot in peripheral vision."
+  },
+  "alertoverlaytab.slider_thickness": {
+    "title": "Border Thickness",
+    "body": "Controls how wide the highlight border is drawn around the monitor edge.\n\nTip: 10-16 px is easy to notice without blocking game UI."
+  },
+  "alertoverlaytab.slider_opacity": {
+    "title": "Border Opacity",
+    "body": "Controls how transparent the border is. Lower values are subtler, higher values are more urgent."
+  },
+  "alertoverlaytab.btn_flash": {
+    "title": "Breathing / Flashing Effect",
+    "body": "Switches the border between a solid glow and a breathing or flashing animation."
+  },
+  "alertoverlaytab.speed_combo": {
+    "title": "Flash Speed",
+    "body": "Sets how fast the border breathes or flashes. Always On keeps a steady border with no animation.\n\nTip: Slower speeds are easier on the eyes during long sessions."
+  },
+  "alertoverlaytab.btn_preview_alert": {
+    "title": "Test Highlight Preview",
+    "body": "Previews your color, thickness, opacity and animation together on the target monitor."
+  },
+  "twitchtab.txt_channel": {
+    "title": "Twitch Channel",
+    "body": "The broadcaster login used for chat macros and Stream Markers. Use the lowercase name from your channel URL."
+  },
+  "twitchtab.btn_login": {
+    "title": "Login / Link Twitch",
+    "body": "Opens a secure Twitch sign-in in your browser. Once linked, chat macros and Stream Markers can post to your channel.\n\nTip: You only need to link once. Tokens are stored locally."
+  },
+  "twitchtab.btn_unlink": {
+    "title": "Disconnect Twitch",
+    "body": "Removes the saved Twitch token from this PC. Macros and markers stop working until you link again."
+  },
+  "twitchtab.btn_add": {
+    "title": "Add Hotkey Entry",
+    "body": "Creates a new row where you pair a hotkey with a chat command or message that Calyx sends to your channel.\n\nTip: Good for quick commands like !so, !clip or scene announcements."
+  },
+  "twitchtab.btn_save": {
+    "title": "Save Twitch Hotkeys",
+    "body": "Writes your macro commands and bindings to config. Press this after editing any row."
+  },
+  "systemtab.btn_check_update": {
+    "title": "Check for Updates Now",
+    "body": "Queries the release feed for your selected channel and reports whether an update is available."
+  },
+  "systemtab.btn_view_release": {
+    "title": "View on GitHub",
+    "body": "Opens the GitHub release notes for the available update."
+  },
+  "systemtab.btn_download_update": {
+    "title": "Download & Install Update",
+    "body": "Downloads the new build and applies it automatically. The app restarts to finish.\n\nTip: Do not update in the middle of a live stream."
+  },
+  "systemtab.progress_bar": {
+    "title": "Update Progress",
+    "body": "Displays how much of the update package has been downloaded."
+  },
+  "systemtab.combo_channel": {
+    "title": "Update Channel",
+    "body": "Stable receives tested releases only. Beta receives early-access builds with new features that may contain bugs.\n\nTip: Stay on Stable for live streams."
+  },
+  "systemtab.chk_check_startup": {
+    "title": "Check Updates on Startup",
+    "body": "Runs a silent update check at launch and notifies you if a new version exists."
+  },
+  "systemtab.chk_auto_download": {
+    "title": "Auto Download Updates",
+    "body": "When enabled, found updates install without asking.\n\nTip: Leave OFF if you want to choose when to update, for example never before a broadcast."
+  },
+  "systemtab.chk_start_on_boot": {
+    "title": "Start With Windows",
+    "body": "Adds Calyx to Windows startup so overlays and hotkeys are ready as soon as you log in."
+  },
+  "systemtab.combo_theme": {
+    "title": "Interface Theme",
+    "body": "Sets the look of the whole app. Auto follows your Windows light or dark setting."
+  },
+  "systemtab.btn_view_beta_policy": {
+    "title": "Privacy & Telemetry Disclosure",
+    "body": "Opens the full transparency disclosure describing local diagnostic data."
+  },
+  "systemtab.chk_debug": {
+    "title": "Extended Diagnostics",
+    "body": "Writes detailed operational events to local log files to help fix bugs. Data stays on your PC and keystrokes are never logged.\n\nTip: Turn it on when reproducing a bug, then attach logs to a bug report."
+  },
+  "streamlaunchtab.chk_launch_chrono": {
+    "title": "Start Chronos Timer on Launch",
+    "body": "When checked, GO FOR LAUNCH starts or resumes your Chronos timer."
+  },
+  "streamlaunchtab.chk_launch_trivia": {
+    "title": "Start Text Cycler on Launch",
+    "body": "When checked, GO FOR LAUNCH starts your Rotating Text cycle."
+  },
+  "streamlaunchtab.btn_master_launch": {
+    "title": "GO FOR LAUNCH",
+    "body": "Your pre-flight broadcast checklist and 1-Click GO FOR LAUNCH trigger. Verifies the OBS/Streamlabs connection, starts the checked automation tools and takes your stream live in one action.\n\nTip: Review the checkboxes and checklist first so only what you want happens."
+  },
+  "streamlaunchtab.btn_deorbit": {
+    "title": "DE-ORBIT / END",
+    "body": "Switches to your outro scene, mutes mics if enabled, runs the countdown, optionally posts a chat message and stops the stream at 0 seconds.\n\nTip: Set the outro scene and countdown length before your first stream."
+  },
+  "streamlaunchtab.btn_abort_deorbit": {
+    "title": "ABORT DE-ORBIT",
+    "body": "Stops the sequence so your stream stays live. Actions already completed, such as muted mics, may need to be undone manually."
+  },
+  "streamlaunchtab.prog_deorbit": {
+    "title": "De-Orbit Countdown",
+    "body": "Shows the remaining seconds of the de-orbit sequence."
+  },
+  "streamlaunchtab.btn_ifttt_rules": {
+    "title": "IFTTT Rules",
+    "body": "Opens the rule editor where a trigger (such as a scene switch) can run an action (scene change, mic mute, chat message, color or note).\n\nTip: Start with one simple rule and test it offline."
+  },
+  "streamlaunchtab.combo_deorbit_scene": {
+    "title": "De-Orbit Outro Scene",
+    "body": "The scene Calyx switches to when the de-orbit sequence starts."
+  },
+  "streamlaunchtab.spin_deorbit_sec": {
+    "title": "De-Orbit Countdown Seconds",
+    "body": "How long the outro runs before the stream ends.\n\nTip: 30-60 seconds gives viewers time for a goodbye and raid."
+  },
+  "streamlaunchtab.chk_deorbit_mute": {
+    "title": "Mute Mics",
+    "body": "Prevents hot-mic moments while your stream is winding down."
+  },
+  "streamlaunchtab.chk_deorbit_cycler": {
+    "title": "Start Credits / Cycler",
+    "body": "Starts the rotating text (credits, socials) while the outro plays."
+  },
+  "streamlaunchtab.chk_deorbit_stop": {
+    "title": "Stop Stream at 0s",
+    "body": "When unchecked, the countdown finishes but you must stop the stream yourself."
+  },
+  "streamlaunchtab.txt_deorbit_chat": {
+    "title": "De-Orbit Chat Message",
+    "body": "A goodbye message posted to your Twitch chat when the sequence starts, for example Thanks for watching!"
+  },
+  "streamlaunchtab.txt_new_item": {
+    "title": "New Checklist Item",
+    "body": "Add your own reminders, such as Check lighting, Start recording or Post going-live tweet. Checked items are saved."
+  },
+  "streamlaunchtab.lbl_chk_slobs": {
+    "title": "Streamlabs Status",
+    "body": "Green means Calyx is talking to Streamlabs over the local named pipe. Red means Streamlabs is closed or Remote Control is off."
+  },
+  "streamlaunchtab.lbl_chk_scene": {
+    "title": "Scene Status",
+    "body": "Shows the scene currently live."
+  },
+  "streamlaunchtab.lbl_chk_twitch": {
+    "title": "Twitch Status",
+    "body": "Confirms your Twitch login is valid and the right channel is targeted."
+  },
+  "streamlaunchtab.lbl_chk_audio": {
+    "title": "Audio Status",
+    "body": "Shows whether your microphone is capturing and the level is being tracked."
+  },
+  "streamlaunchtab.lbl_chk_overlay": {
+    "title": "Overlay Status",
+    "body": "Confirms the monitor border overlay is ready."
+  },
+  "streamlaunchtab.lbl_chk_chrono": {
+    "title": "Chronos Status",
+    "body": "Shows whether the timer will auto-start at launch."
+  },
+  "streamlaunchtab.lbl_chk_trivia": {
+    "title": "Cycler Status",
+    "body": "Shows whether the text cycler will auto-start at launch."
+  },
+  "chronostab.btn_toggle": {
+    "title": "Start / Pause Timer",
+    "body": "Controls the running timer. The label changes between Start and Pause based on state."
+  },
+  "chronostab.btn_reset": {
+    "title": "Reset Timer",
+    "body": "Returns the timer to its configured value. If Clear on Reset is on, the OBS text file is blanked."
+  },
+  "chronostab.btn_add1": {
+    "title": "+1 Minute",
+    "body": "Adds one minute to the current timer. Handy for extending a Starting Soon countdown."
+  },
+  "chronostab.btn_add5": {
+    "title": "+5 Minutes",
+    "body": "Adds five minutes to the current timer."
+  },
+  "chronostab.btn_sub1": {
+    "title": "-1 Minute",
+    "body": "Removes one minute from the current timer."
+  },
+  "chronostab.combo_mode": {
+    "title": "Timer Mode",
+    "body": "Countdown counts down to zero. Stopwatch counts up with an optional cap. Interval repeats a countdown with a message.\n\nTip: Use Countdown for Starting Soon, Stopwatch for stream uptime."
+  },
+  "chronostab.spin_cd_hours": {
+    "title": "Countdown Hours",
+    "body": "Hours component of the countdown."
+  },
+  "chronostab.spin_cd_mins": {
+    "title": "Countdown Minutes",
+    "body": "Minutes component of the countdown."
+  },
+  "chronostab.spin_cd_secs": {
+    "title": "Countdown Seconds",
+    "body": "Seconds component of the countdown."
+  },
+  "chronostab.txt_cd_msg": {
+    "title": "Countdown Finished Message",
+    "body": "Displayed in the OBS text file when the countdown ends, for example STREAM STARTING SOON!"
+  },
+  "chronostab.spin_cu_hours": {
+    "title": "Stopwatch Cap Hours",
+    "body": "Hours of the optional stopwatch cap."
+  },
+  "chronostab.spin_cu_mins": {
+    "title": "Stopwatch Cap Minutes",
+    "body": "Minutes of the optional stopwatch cap."
+  },
+  "chronostab.spin_cu_secs": {
+    "title": "Stopwatch Cap Seconds",
+    "body": "Seconds of the optional stopwatch cap."
+  },
+  "chronostab.chk_cu_stop_at_cap": {
+    "title": "Stop at Cap",
+    "body": "When enabled the stopwatch freezes at the target time instead of running forever."
+  },
+  "chronostab.txt_dcd_msg": {
+    "title": "Interval Event Message",
+    "body": "Text displayed each time an interval cycle completes, for example EVENT STARTED!"
+  },
+  "chronostab.txt_obs_path": {
+    "title": "Timer File Path",
+    "body": "The text file written every second. Add it in OBS or Streamlabs as a Text source with Read from file."
+  },
+  "chronostab.txt_prefix": {
+    "title": "Timer Prefix",
+    "body": "For example Starting Soon: produces Starting Soon: 04:59."
+  },
+  "chronostab.txt_suffix": {
+    "title": "Timer Suffix",
+    "body": "For example | !discord adds your command after the time."
+  },
+  "chronostab.btn_copy_path": {
+    "title": "Copy File Path",
+    "body": "Copies the path so you can paste it into OBS or Streamlabs."
+  },
+  "chronostab.btn_open_folder": {
+    "title": "Open Folder",
+    "body": "Opens the folder containing obs_timer.txt."
+  },
+  "chronostab.btn_open_file": {
+    "title": "Open obs_timer.txt",
+    "body": "Opens the live timer output file in your default editor."
+  },
+  "chronostab.chk_write_file": {
+    "title": "Write Timer File",
+    "body": "Required for your stream software to display the timer. Disable to run the timer silently."
+  },
+  "chronostab.chk_clear_on_reset": {
+    "title": "Clear File on Reset",
+    "body": "Leaves the text source empty after a reset instead of showing the starting duration."
+  },
+  "cyclertab.btn_toggle": {
+    "title": "Start / Stop Cycler",
+    "body": "Begins or halts rotating lines into the OBS text file."
+  },
+  "cyclertab.btn_prev": {
+    "title": "Previous",
+    "body": "Jumps back one line immediately."
+  },
+  "cyclertab.btn_next": {
+    "title": "Next",
+    "body": "Jumps forward one line immediately."
+  },
+  "cyclertab.btn_reset": {
+    "title": "Restart",
+    "body": "Returns the cycle to the first item."
+  },
+  "cyclertab.txt_add_q": {
+    "title": "Question / Text Line",
+    "body": "Type a rule, shoutout, social link or trivia question."
+  },
+  "cyclertab.txt_add_a": {
+    "title": "Answer",
+    "body": "Used only in Trivia mode; the answer shows after the question for the answer duration."
+  },
+  "cyclertab.btn_add": {
+    "title": "Add Line",
+    "body": "Adds your text or Q&A pair to the rotation."
+  },
+  "cyclertab.list_items": {
+    "title": "Text Lines List",
+    "body": "Double-click or use Edit to change an item. Order here is the order viewers see."
+  },
+  "cyclertab.btn_move_up": {
+    "title": "Move Up",
+    "body": "Moves the selected line earlier in the rotation."
+  },
+  "cyclertab.btn_move_down": {
+    "title": "Move Down",
+    "body": "Moves the selected line later in the rotation."
+  },
+  "cyclertab.btn_edit": {
+    "title": "Edit",
+    "body": "Opens an editor for the question and answer."
+  },
+  "cyclertab.btn_delete": {
+    "title": "Delete",
+    "body": "Permanently removes the selected line."
+  },
+  "cyclertab.btn_import": {
+    "title": "Import .txt",
+    "body": "Loads one line per item from a text file. Use Question|Answer format for trivia."
+  },
+  "cyclertab.btn_export": {
+    "title": "Export .txt",
+    "body": "Saves the list so you can back it up or share it."
+  },
+  "cyclertab.btn_sample_trivia": {
+    "title": "Gaming Trivia Pack",
+    "body": "Replaces or adds a starter pack of video game and stream trivia."
+  },
+  "cyclertab.btn_sample_socials": {
+    "title": "Stream Socials & Rules",
+    "body": "Loads five starter lines for socials and chat rules that you can edit."
+  },
+  "cyclertab.combo_mode": {
+    "title": "Cycle Mode",
+    "body": "Text Rotation shows each line in turn. Trivia shows a question, waits, then reveals the answer."
+  },
+  "cyclertab.spin_interval": {
+    "title": "Rotation Interval",
+    "body": "How long each line or question is displayed before the next.\n\nTip: 8-15 seconds is a comfortable reading time."
+  },
+  "cyclertab.spin_ans_dur": {
+    "title": "Answer Duration",
+    "body": "How long the answer stays visible in Trivia mode."
+  },
+  "cyclertab.txt_obs_path": {
+    "title": "Cycler File Path",
+    "body": "The text file read by your OBS or Streamlabs text source."
+  },
+  "cyclertab.txt_prefix": {
+    "title": "Cycler Prefix",
+    "body": "For example Trivia: ."
+  },
+  "cyclertab.txt_suffix": {
+    "title": "Cycler Suffix",
+    "body": "For example | !chat."
+  },
+  "cyclertab.btn_copy_path": {
+    "title": "Copy Path",
+    "body": "Copies the output file path for pasting into OBS."
+  },
+  "cyclertab.btn_open_folder": {
+    "title": "Open Folder",
+    "body": "Opens the folder containing the cycler file."
+  },
+  "cyclertab.btn_open_file": {
+    "title": "Open File",
+    "body": "Opens obs_text_cycler.txt in your default editor."
+  },
+  "cyclertab.chk_clear_on_stop": {
+    "title": "Clear File on Stop",
+    "body": "Removes text from your overlay when the cycler stops."
+  },
+  "directortab.btn_reconnect_slobs": {
+    "title": "Reconnect",
+    "body": "Re-establishes the link to Streamlabs using the current connection settings. Use it after restarting Streamlabs."
+  },
+  "directortab.combo_conn_mode": {
+    "title": "Connection Mode",
+    "body": "Choose Local when Streamlabs runs on this PC, or Remote when it runs on another computer on your network."
+  },
+  "directortab.btn_autodetect": {
+    "title": "Auto-Detect",
+    "body": "Queries Streamlabs Desktop on this PC and fills in the connection details automatically.\n\nTip: Try this first before typing details manually."
+  },
+  "directortab.edit_remote_host": {
+    "title": "Remote Host",
+    "body": "Use 127.0.0.1 for this PC or the LAN IP of your streaming PC."
+  },
+  "directortab.edit_remote_port": {
+    "title": "Remote Port",
+    "body": "The TCP port Streamlabs Remote Control listens on."
+  },
+  "directortab.edit_api_key": {
+    "title": "API Key",
+    "body": "Found in Streamlabs Desktop under Settings, Remote Control, QR Code, Show details. Treat it like a password."
+  },
+  "directortab.btn_toggle_key": {
+    "title": "Show / Hide Key",
+    "body": "Toggles visibility of the token field."
+  },
+  "directortab.edit_client_channel": {
+    "title": "Streamer Channel",
+    "body": "Remote Director mode: the streamer's channel that identifies the P2P room."
+  },
+  "directortab.edit_client_passkey": {
+    "title": "Pairing Passkey",
+    "body": "The one-time pairing code the streamer generated (for example DIR-8824-XK9P)."
+  },
+  "directortab.edit_client_my_user": {
+    "title": "Your Username",
+    "body": "Helps the streamer see who is connected."
+  },
+  "directortab.btn_client_p2p_connect": {
+    "title": "Connect P2P Session",
+    "body": "Connects you as a remote co-host using the channel and passkey. Permissions are limited to what the streamer allowed."
+  },
+  "directortab.edit_stream_url": {
+    "title": "Stream URL",
+    "body": "The URL opened as the live preview, for example https://twitch.tv/username."
+  },
+  "directortab.combo_monitor": {
+    "title": "Preview Monitor",
+    "body": "Chooses which monitor shows the stream preview."
+  },
+  "directortab.chk_app_mode": {
+    "title": "Dedicated Studio Window",
+    "body": "Launches Chrome or Edge in clean app mode without address or tab bars."
+  },
+  "directortab.btn_autodetect_scenes": {
+    "title": "Auto-Detect Scenes",
+    "body": "Imports your scenes automatically."
+  },
+  "directortab.list_scenes": {
+    "title": "Scene Pool",
+    "body": "The scenes co-hosts and dock buttons can switch to."
+  },
+  "directortab.btn_add_scene": {
+    "title": "Add Scene",
+    "body": "Manually add a scene to the pool."
+  },
+  "directortab.btn_edit_scene": {
+    "title": "Edit Scene",
+    "body": "Rename, recolor or assign shortcuts to the scene."
+  },
+  "directortab.btn_rem_scene": {
+    "title": "Remove Scene",
+    "body": "Removes it from the pool only; the scene still exists in Streamlabs."
+  },
+  "directortab.btn_autodetect_audio": {
+    "title": "Auto-Detect Audio",
+    "body": "Imports your mixer sources automatically."
+  },
+  "directortab.list_audio": {
+    "title": "Audio Mute Pool",
+    "body": "Sources co-hosts can mute or unmute."
+  },
+  "directortab.btn_add_audio": {
+    "title": "Add Audio",
+    "body": "Manually add a source to the mute pool."
+  },
+  "directortab.btn_edit_audio": {
+    "title": "Edit Audio",
+    "body": "Change the display name or properties."
+  },
+  "directortab.btn_rem_audio": {
+    "title": "Remove Audio",
+    "body": "Removes it from the pool only."
+  },
+  "directortab.list_all_scene_hotkeys": {
+    "title": "Scene Shortcuts List",
+    "body": "Shows every scene shortcut and its hotkey."
+  },
+  "directortab.btn_add_scene_hotkey": {
+    "title": "Add Shortcut",
+    "body": "Creates a new dock button with an optional global hotkey."
+  },
+  "directortab.btn_edit_scene_hotkey": {
+    "title": "Edit Shortcut",
+    "body": "Change name or hotkey."
+  },
+  "directortab.btn_rem_scene_hotkey": {
+    "title": "Remove Shortcut",
+    "body": "Deletes the shortcut."
+  },
+  "directortab.chk_enable_wan_p2p": {
+    "title": "Allow Remote Co-Host",
+    "body": "Lets trusted co-hosts or moderators connect without port forwarding or sharing API tokens. Only whitelisted users with the passkey can join.\n\nTip: Enable it only while you need a co-host and revoke the passkey afterward."
+  },
+  "directortab.edit_host_passkey": {
+    "title": "Host Passkey",
+    "body": "Share this passkey privately with the person you want to let in."
+  },
+  "directortab.btn_new_passkey": {
+    "title": "New Passkey",
+    "body": "Creates a fresh pairing code and invalidates the old one."
+  },
+  "directortab.btn_copy_passkey": {
+    "title": "Copy Passkey",
+    "body": "Copies it to the clipboard."
+  },
+  "directortab.btn_revoke_passkey": {
+    "title": "Revoke Passkey",
+    "body": "Instantly ends all remote sessions. Use this if a passkey is leaked."
+  },
+  "directortab.chk_lan_video": {
+    "title": "LAN Video Preview",
+    "body": "Streams preview frames on port 59652 so co-hosts on your network can see the stream.\n\nTip: Lower FPS and size if your PC struggles while gaming."
+  },
+  "directortab.combo_lan_fps": {
+    "title": "Preview FPS",
+    "body": "Higher is smoother but uses more CPU and network."
+  },
+  "directortab.combo_lan_size": {
+    "title": "Preview Size",
+    "body": "Smaller sizes use less bandwidth."
+  },
+  "directortab.combo_lan_source": {
+    "title": "Preview Source",
+    "body": "Choose the monitor or source to share."
+  },
+  "directortab.edit_allowed_twitch_user": {
+    "title": "Co-Host Twitch Name",
+    "body": "Type the Twitch username to whitelist."
+  },
+  "directortab.combo_cohosts": {
+    "title": "Co-Host List",
+    "body": "Choose a co-host to edit permissions."
+  },
+  "directortab.btn_add_cohost": {
+    "title": "Add User",
+    "body": "Adds the typed name to the co-host whitelist."
+  },
+  "directortab.btn_remove_cohost": {
+    "title": "Remove User",
+    "body": "Removes them and ends their session."
+  },
+  "directortab.chk_perm_full": {
+    "title": "Grant Full Control",
+    "body": "Gives the co-host every permission. Uncheck to pick individual scenes and audio channels.\n\nTip: Prefer granular permissions for people you do not know well."
+  },
+  "directortab.chk_perm_soundboard": {
+    "title": "Allow Soundboard",
+    "body": "Protected by the Anti-Spam Troll Shield."
+  },
+  "directortab.chk_perm_recording": {
+    "title": "Allow Start / Stop Recording",
+    "body": "Allows starting or stopping OBS/SLOBS recording."
+  },
+  "directortab.btn_launch_panel": {
+    "title": "Launch Director Panel",
+    "body": "Opens the co-host control dock with scenes, mutes and faders."
+  },
+  "directortab.btn_push_sync": {
+    "title": "Push Sync to Directors",
+    "body": "Sends your latest layout to connected remote directors. For a remote director it pulls the latest layout from the streamer."
+  },
+  "hotkeystab.combo_filter": {
+    "title": "Category Filter",
+    "body": "Show only Alerts, Twitch, Timing, Trivia or Stream Director shortcuts."
+  },
+  "hotkeystab.btn_expand_all": {
+    "title": "Expand All",
+    "body": "Opens all groups so you can review every binding."
+  },
+  "hotkeystab.btn_collapse_all": {
+    "title": "Collapse All",
+    "body": "Closes all groups to save space."
+  },
+  "hotkeystab.btn_reset_defaults": {
+    "title": "Reset Defaults",
+    "body": "Resets every binding across all features. This cannot be undone.\n\nTip: Take a screenshot of your hotkeys before resetting."
+  },
+  "soundboardtab.btn_mute": {
+    "title": "Mute",
+    "body": "Silences all soundboard output without stopping hotkeys."
+  },
+  "soundboardtab.slider_master": {
+    "title": "Master Volume",
+    "body": "Scales every sound. Syncs with Audio Devices & Routing."
+  },
+  "soundboardtab.chk_exclusive": {
+    "title": "Solo Mode",
+    "body": "Only one clip plays at a time, preventing overlapping noise."
+  },
+  "soundboardtab.btn_stop_all": {
+    "title": "STOP ALL",
+    "body": "Panic button for runaway or looping audio."
+  },
+  "soundboardtab.btn_add": {
+    "title": "Add Sound",
+    "body": "Pick an audio file (.wav, .mp3, .ogg, .flac) and set its name, category, volume and loop."
+  },
+  "soundboardtab.btn_folder": {
+    "title": "Sounds Folder",
+    "body": "Opens the folder where your sounds are stored."
+  },
+  "soundboardtab.combo_device": {
+    "title": "Output Device",
+    "body": "Playback device for sound clips. Syncs with the Audio Devices page.\n\nTip: Route to your VoiceMeeter or virtual cable so viewers hear it."
+  },
+  "soundboardtab.combo_filter_cat": {
+    "title": "Category Filter",
+    "body": "Show only one category of clips."
+  },
+  "soundboardtab.edit_search": {
+    "title": "Search Sounds",
+    "body": "Type to filter the sound list."
+  },
+  "autocliptab.switch_master_enable": {
+    "title": "Enable Acoustic Auto-Clip",
+    "body": "Listens to your microphone and automatically marks moments of laughter, screams and hype. Requires Streamer Mode or Content Creator Mode.\n\nTip: Turn it off when not recording or live to save CPU."
+  },
+  "autocliptab.btn_audio_diag": {
+    "title": "Audio Diagnostics",
+    "body": "Benchmarks your input and checks WASAPI device format."
+  },
+  "autocliptab.combo_device": {
+    "title": "Input Device",
+    "body": "Choose your mic or VoiceMeeter capture device."
+  },
+  "autocliptab.slider_gain": {
+    "title": "Input Gain",
+    "body": "Boosts or lowers the signal. Syncs with Audio Devices."
+  },
+  "autocliptab.chk_auto_sens": {
+    "title": "Auto-Sensitivity",
+    "body": "Tracks ambient noise and your normal speech level and floats the threshold above them.\n\nTip: Recommended for most users."
+  },
+  "autocliptab.slider_offset": {
+    "title": "Sensitivity Offset",
+    "body": "Shifts the automatic threshold up or down."
+  },
+  "autocliptab.slider_thresh": {
+    "title": "Manual Threshold",
+    "body": "Used when Auto-Sensitivity is off. Lower values trigger more often."
+  },
+  "autocliptab.slider_duration": {
+    "title": "Peak Duration",
+    "body": "Filters short blips so only sustained hype triggers."
+  },
+  "autocliptab.slider_cooldown": {
+    "title": "Cooldown",
+    "body": "Prevents spamming markers during one long reaction."
+  },
+  "autocliptab.chk_replay_buffer": {
+    "title": "Save Replay Buffer on Peak",
+    "body": "Makes a clip automatically when a top-level moment is detected. The replay buffer must be running."
+  },
+  "autocliptab.chk_log_orange": {
+    "title": "Log Possible Moments",
+    "body": "Keeps a record of near-miss moments for later review."
+  },
+  "autocliptab.chk_flash": {
+    "title": "Flash Border on Peak",
+    "body": "Gives a visual alert when a moment is marked."
+  },
+  "autocliptab.chk_chime": {
+    "title": "Chime on Peak",
+    "body": "Plays a quiet sound so you know a clip was marked."
+  },
+  "autocliptab.txt_marker_template": {
+    "title": "Marker Template",
+    "body": "Use {icon}, {tag} and {game} placeholders."
+  },
+  "autocliptab.txt_game_title": {
+    "title": "Game Name",
+    "body": "Fills the {game} placeholder."
+  },
+  "autocliptab.txt_marker_desc": {
+    "title": "Marker Description",
+    "body": "Extra text added to each Twitch marker."
+  },
+  "autocliptab.btn_color": {
+    "title": "Alert Color",
+    "body": "Pick the flash color."
+  },
+  "autocliptab.btn_test_flash": {
+    "title": "Test Flash",
+    "body": "Flashes the border to confirm settings."
+  },
+  "autocliptab.btn_open_log": {
+    "title": "Open cooldown_clips.txt",
+    "body": "Opens the possible moments log."
+  },
+  "autocliptab.btn_clear_log": {
+    "title": "Clear Log",
+    "body": "Deletes all entries in the log."
+  },
+  "autocliptab.grp_scenes": {
+    "title": "Active Scene Whitelist",
+    "body": "Auto-Clip pauses on any scene not checked, such as BRB."
+  },
+  "autocliptab.combo_voice_profile": {
+    "title": "Voice Profile",
+    "body": "Calibrates detection to your voice."
+  },
+  "autocliptab.btn_reset_voice": {
+    "title": "Reset Voice & Pitch",
+    "body": "Resets the learned baseline."
+  },
+  "autocliptab.slider_thump": {
+    "title": "Desk Thump Rejection",
+    "body": "Rejects sub-70 Hz energy so bumps do not cause false triggers."
+  },
+  "autocliptab.slider_w_vol": {
+    "title": "Volume Weight",
+    "body": "Higher means loudness matters more."
+  },
+  "autocliptab.slider_w_vad": {
+    "title": "Voice Activity Weight",
+    "body": "Higher favors active talking."
+  },
+  "autocliptab.slider_w_pitch": {
+    "title": "Pitch Weight",
+    "body": "Higher favors screams and excited pitch."
+  },
+  "autocliptab.slider_w_laugh": {
+    "title": "Laugh Weight",
+    "body": "Higher favors laughter-based moments."
+  },
+  "autocliptab.tbl_history": {
+    "title": "Trigger History",
+    "body": "Review each trigger with its score, reaction type and payload."
+  },
+  "autocliptab.txt_replay_dir": {
+    "title": "Replay Folder",
+    "body": "Where OBS/Streamlabs saves replay buffer clips."
+  },
+  "autocliptab.chk_auto_rename": {
+    "title": "Auto-Tag Replay Filenames",
+    "body": "Adds the matched reaction to saved replay file names."
+  },
+  "autocliptab.list_clips": {
+    "title": "Matched Clips",
+    "body": "Shows replay files linked to Auto-Clip events."
+  },
+  "logstab.combo_logs": {
+    "title": "Select Log",
+    "body": "Daily logs in %APPDATA%\\StreamerCalyx\\logs."
+  },
+  "logstab.btn_refresh": {
+    "title": "Refresh",
+    "body": "Scans for new entries."
+  },
+  "logstab.btn_copy": {
+    "title": "Copy Log",
+    "body": "Handy for pasting into a bug report or Discord."
+  },
+  "logstab.chk_autoscroll": {
+    "title": "Auto-Scroll",
+    "body": "Scrolls to the bottom after each refresh."
+  },
+  "logstab.log_viewer": {
+    "title": "Log Viewer",
+    "body": "Shows the selected log."
+  },
+  "logstab.btn_open_folder": {
+    "title": "Open Logs Folder",
+    "body": "Opens the folder in Explorer."
+  },
+  "logstab.btn_prune": {
+    "title": "Prune Old Logs",
+    "body": "Frees disk space."
+  },
+  "logstab.btn_open_debug": {
+    "title": "Open debug.txt",
+    "body": "Opens the active debug file."
+  },
+  "logstab.btn_open_crash": {
+    "title": "Open crash_log.txt",
+    "body": "Opens the crash file."
+  },
+  "logstab.btn_audio_diag": {
+    "title": "Run Audio Input Diagnostics",
+    "body": "Analyzes the capture device and levels."
+  },
+  "logstab.btn_bug_report": {
+    "title": "Submit Bug Report",
+    "body": "Shows exactly what is collected before anything is sent."
+  },
+  "audiotab.combo_input_device": {
+    "title": "Input Device",
+    "body": "Chooses the WASAPI capture device used by Auto-Clip."
+  },
+  "audiotab.btn_refresh_in": {
+    "title": "Refresh Inputs",
+    "body": "Detects newly plugged devices."
+  },
+  "audiotab.slider_gain": {
+    "title": "Input Gain",
+    "body": "Syncs with Auto-Clip."
+  },
+  "audiotab.btn_reset_gain": {
+    "title": "Reset Gain",
+    "body": "Returns to baseline."
+  },
+  "audiotab.btn_audio_diag": {
+    "title": "Run 5-Second Diagnostics",
+    "body": "Runs a 5 second analysis."
+  },
+  "audiotab.combo_output_device": {
+    "title": "Output Device",
+    "body": "Where sounds and chimes play."
+  },
+  "audiotab.btn_refresh_out": {
+    "title": "Refresh Outputs",
+    "body": "Detects new outputs."
+  },
+  "audiotab.slider_master_vol": {
+    "title": "Master Volume",
+    "body": "Syncs with Soundboard."
+  },
+  "audiotab.btn_test_tone": {
+    "title": "Test Chime",
+    "body": "Confirms your output device works."
+  },
+  "multiplatformgatewaytab.chk_dry_run": {
+    "title": "Dry-Run Mode",
+    "body": "Test safely offline."
+  },
+  "multiplatformgatewaytab.chk_tw_enabled": {
+    "title": "Include Twitch",
+    "body": "Adds Twitch to the dispatcher."
+  },
+  "multiplatformgatewaytab.chk_yt_enabled": {
+    "title": "Include YouTube",
+    "body": "Adds YouTube to the dispatcher."
+  },
+  "multiplatformgatewaytab.txt_yt_client_id": {
+    "title": "YouTube Client ID",
+    "body": "Created in Google Cloud Console."
+  },
+  "multiplatformgatewaytab.txt_yt_client_secret": {
+    "title": "YouTube Client Secret",
+    "body": "Only needed for some clients."
+  },
+  "multiplatformgatewaytab.btn_yt_login": {
+    "title": "Sign In with Google",
+    "body": "Starts Google sign-in."
+  },
+  "multiplatformgatewaytab.btn_yt_unlink": {
+    "title": "Disconnect YouTube",
+    "body": "Deletes the saved token."
+  },
+  "multiplatformgatewaytab.btn_yt_health": {
+    "title": "Check Health",
+    "body": "Verifies the token and live broadcast."
+  },
+  "multiplatformgatewaytab.chk_yt_watchdog": {
+    "title": "20s Health Watchdog",
+    "body": "Alerts you if YouTube drops."
+  },
+  "multiplatformgatewaytab.chk_yt_chat_marker": {
+    "title": "Post Markers to Live Chat",
+    "body": "Posts marker messages in chat."
+  },
+  "multiplatformgatewaytab.chk_kick_enabled": {
+    "title": "Include Kick",
+    "body": "Adds Kick to the dispatcher."
+  },
+  "multiplatformgatewaytab.txt_kick_slug": {
+    "title": "Kick Channel",
+    "body": "No account needed for public sync."
+  },
+  "multiplatformgatewaytab.btn_kick_sync": {
+    "title": "Sync Public",
+    "body": "No sign in needed."
+  },
+  "multiplatformgatewaytab.txt_kick_webhook": {
+    "title": "Webhook URL",
+    "body": "Botrix, Kicklet or n8n."
+  },
+  "multiplatformgatewaytab.txt_kick_client_id": {
+    "title": "Kick Client ID",
+    "body": "Needed for OAuth."
+  },
+  "multiplatformgatewaytab.txt_kick_token": {
+    "title": "Kick Token",
+    "body": "Auto-filled after login or pasted manually."
+  },
+  "multiplatformgatewaytab.btn_kick_login": {
+    "title": "Link Kick OAuth",
+    "body": "Starts OAuth."
+  },
+  "multiplatformgatewaytab.btn_kick_unlink": {
+    "title": "Clear Token",
+    "body": "Deletes the saved token."
+  },
+  "multiplatformgatewaytab.txt_meta_title": {
+    "title": "Stream Title",
+    "body": "Updates every active destination."
+  },
+  "multiplatformgatewaytab.txt_meta_category": {
+    "title": "Category",
+    "body": "For example Just Chatting."
+  },
+  "multiplatformgatewaytab.btn_sync_meta": {
+    "title": "Sync Title & Category",
+    "body": "Updates title and category at once."
+  },
+  "multiplatformgatewaytab.txt_test_marker": {
+    "title": "Marker Text",
+    "body": "For example Epic Clutch!"
+  },
+  "multiplatformgatewaytab.btn_drop_marker": {
+    "title": "Drop Unified Marker",
+    "body": "Marks the moment everywhere."
+  },
+  "multiplatformgatewaytab.txt_test_announce": {
+    "title": "Announcement",
+    "body": "Message sent to all chats."
+  },
+  "multiplatformgatewaytab.btn_send_announce": {
+    "title": "Announce to All",
+    "body": "Posts in every enabled chat."
+  },
+  "multiplatformgatewaytab.txt_dispatch_log": {
+    "title": "Dispatcher Log",
+    "body": "Shows results from each platform."
+  },
+  "pluginstab.btn_install": {
+    "title": "Install Plugin",
+    "body": "Shows requested permissions before install. Only install plugins you trust."
+  },
+  "pluginstab.grp_list": {
+    "title": "Installed Plugins",
+    "body": "Enable, disable or configure each plugin."
   }
 }

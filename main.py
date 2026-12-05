@@ -42,7 +42,7 @@ from updater import CURRENT_VERSION, BUILD_COMMIT, get_build_commit, get_full_ve
 if sys.platform == "win32":
     try:
         import ctypes
-        app_user_model_id = f"thawizanator.streamercalyx.app.{CURRENT_VERSION}"
+        app_user_model_id = "thawizanator.streamercalyx.app"
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_user_model_id)
     except Exception:
         pass
@@ -63,7 +63,10 @@ from input_manager import InputManager
 from auto_clip_engine import AutoClipEngine
 
 def get_app_directory():
-    appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
+    if sys.platform == "win32":
+        appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        appdata_root = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     new_dir = os.path.join(appdata_root, "StreamerCalyx")
     old_dir = os.path.join(appdata_root, "ThaWizanator_Overlay")
     if not os.path.exists(new_dir) and os.path.exists(old_dir):
@@ -923,17 +926,19 @@ class RedBorderOverlay(QMainWindow):
 
         # Save to primary APPDATA location
         try:
-            with open(CONFIG_FILE, 'w') as f:
+            with open(CONFIG_FILE, 'w', encoding="utf-8") as f:
                 json.dump(d, f, indent=4)
         except Exception as e:
             print(f"Error saving APPDATA config: {e}")
 
-        # Also keep local directory config.json synchronized if writable
-        try:
-            with open(LOCAL_CONFIG_FILE, 'w') as f:
-                json.dump(d, f, indent=4)
-        except Exception:
-            pass
+        # Only mirror config.json beside source scripts during local non-frozen dev runs;
+        # never mutate the read-only _internal install directory in frozen builds.
+        if not getattr(sys, "frozen", False):
+            try:
+                with open(LOCAL_CONFIG_FILE, 'w', encoding="utf-8") as f:
+                    json.dump(d, f, indent=4)
+            except Exception:
+                pass
 
     def set_streamer_mode(self, enabled):
         self.streamer_mode = bool(enabled)
@@ -1261,26 +1266,22 @@ class RedBorderOverlay(QMainWindow):
             )
             return
 
-        if hasattr(self, "_bound_activation_hotkey") and self._bound_activation_hotkey:
-            try:
-                import keyboard
-                keyboard.remove_hotkey(self._bound_activation_hotkey)
-            except Exception:
-                pass
-            self._bound_activation_hotkey = ""
+        if sys.platform == "win32":
+            from input_manager import get_global_hotkey_dispatcher, parse_win32_hotkey
+            dispatcher = get_global_hotkey_dispatcher()
+            if getattr(self, "_bound_activation_hotkey_ids", None):
+                dispatcher.unregister(self._bound_activation_hotkey_ids)
+                self._bound_activation_hotkey_ids = []
+            if self.primary_hotkey_enabled and self.activation_hotkey and parse_win32_hotkey(self.activation_hotkey):
+                ids = dispatcher.register(self.activation_hotkey, lambda: self.signaler.trigger.emit(0))
+                self._bound_activation_hotkey_ids = ids
+                self._bound_activation_hotkey = self.activation_hotkey if ids else ""
+                if ids:
+                    log_debug("HOTKEY", f"Primary activation hotkey bound via RegisterHotKey: '{self.activation_hotkey}'")
+                return
 
-        if self.primary_hotkey_enabled and self.activation_hotkey:
-            try:
-                import keyboard
-                keyboard.add_hotkey(self.activation_hotkey, lambda: self.signaler.trigger.emit(0))
-                self._bound_activation_hotkey = self.activation_hotkey
-                log_debug("HOTKEY", f"Primary activation hotkey bound: '{self.activation_hotkey}'")
-            except Exception as e:
-                print(f"Warning: Could not bind activation hotkey '{self.activation_hotkey}': {e}")
-                self._bound_activation_hotkey = ""
-        else:
-            self._bound_activation_hotkey = ""
-            log_debug("HOTKEY", "Primary activation hotkey is disabled or empty")
+        self._bound_activation_hotkey = ""
+        log_debug("HOTKEY", "Primary activation hotkey is disabled or empty")
 
     def rebind_twitch_macros(self):
         if hasattr(self, "input_manager") and self.input_manager:
@@ -1300,25 +1301,21 @@ class RedBorderOverlay(QMainWindow):
                         self.input_manager.clear_binding(aid)
             return
 
-        for m in self.twitch_macros:
-            try:
-                raw_hk = m.get("hotkey", "")
-                if raw_hk:
-                    import keyboard
-                    keyboard.remove_hotkey(raw_hk)
-            except Exception:
-                pass
-
-        for i, m in enumerate(self.twitch_macros):
-            hk = m.get("hotkey", "")
-            if hk and hk not in ["set hotkey...", "Press Key...", "Press key(s)..."]:
-                norm_hk = normalize_hotkey(hk)
-                m["hotkey"] = norm_hk
-                try:
-                    import keyboard
-                    keyboard.add_hotkey(norm_hk, lambda idx=i: self.macro_signaler.trigger.emit(idx))
-                except Exception as e:
-                    print(f"Warning: Could not bind macro hotkey '{norm_hk}': {e}")
+        if sys.platform == "win32":
+            from input_manager import get_global_hotkey_dispatcher, parse_win32_hotkey
+            dispatcher = get_global_hotkey_dispatcher()
+            for hk_ids in getattr(self, "_bound_macro_hotkey_ids", []):
+                dispatcher.unregister(hk_ids)
+            self._bound_macro_hotkey_ids = []
+            for i, m in enumerate(self.twitch_macros):
+                hk = m.get("hotkey", "")
+                if hk and hk not in ["set hotkey...", "Press Key...", "Press key(s)..."]:
+                    norm_hk = normalize_hotkey(hk)
+                    m["hotkey"] = norm_hk
+                    if parse_win32_hotkey(norm_hk):
+                        ids = dispatcher.register(norm_hk, lambda idx=i: self.macro_signaler.trigger.emit(idx))
+                        if ids:
+                            self._bound_macro_hotkey_ids.append(ids)
 
     def _handle_input_action(self, action_id):
         log_debug("INPUT", f"Unified input action triggered: {action_id}")
@@ -1858,11 +1855,12 @@ class RedBorderOverlay(QMainWindow):
                 self.plugin_manager.shutdown()
             except Exception:
                 pass
-        try:
-            import keyboard
-            keyboard.unhook_all()
-        except Exception:
-            pass
+        kb_mod = sys.modules.get("keyboard")
+        if kb_mod is not None:
+            try:
+                kb_mod.unhook_all()
+            except Exception:
+                pass
         self.tray_icon.hide()
         if hasattr(self, "settings_window") and self.settings_window:
             if hasattr(self.settings_window, "tab_director") and self.settings_window.tab_director:
@@ -1916,7 +1914,7 @@ if __name__ == '__main__':
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"thawizanator.streamercalyx.app.{CURRENT_VERSION}")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("thawizanator.streamercalyx.app")
         except Exception:
             pass
 

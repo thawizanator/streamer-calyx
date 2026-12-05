@@ -184,7 +184,7 @@ class WebRTCManager(QThread):
             req = urllib.request.Request(url, data=data, headers=headers)
             for attempt in range(2):
                 try:
-                    with open_resilient(req, timeout=4) as res:
+                    with open_resilient(req, timeout=2.5) as res:
                         if res.status in (200, 201, 204):
                             return True
                 except Exception as e:
@@ -197,14 +197,11 @@ class WebRTCManager(QThread):
             return await loop.run_in_executor(None, post_single, r)
 
         tasks = [asyncio.create_task(post_task(relay)) for relay in RELAY_SERVERS]
-        for fut in asyncio.as_completed(tasks):
-            try:
-                res = await fut
-                if res is True:
-                    log_debug("WEBRTC", f"Broadcast {payload.get('type')}: accepted by relay")
-                    return True
-            except Exception:
-                pass
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        accepted = sum(1 for r in results if r is True)
+        if accepted > 0:
+            log_debug("WEBRTC", f"Broadcast {payload.get('type')}: accepted by {accepted}/{len(RELAY_SERVERS)} relay(s)")
+            return True
         return False
 
     # =========================================================================
@@ -510,6 +507,7 @@ class WebRTCManager(QThread):
                 return
 
             mtype = payload.get("type")
+            self._last_pong = time.time()
             if mtype == "HANDSHAKE_OK":
                 self._handshake_authenticated = True
                 log_debug("WEBRTC", "Client handshake APPROVED by streamer!")
@@ -630,12 +628,19 @@ class WebRTCManager(QThread):
             answer = RTCSessionDescription(sdp=ans_sdp["sdp"], type=ans_sdp["type"])
             await pc.setRemoteDescription(answer)
 
-            # Keep client running while connected with 5-second heartbeat
+            # Wait for ICE + handshake (up to 30s), then run 5-second heartbeat
+            self._last_pong = time.time()
+            ice_start = time.time()
+            while self._running and not handshake_done.is_set():
+                if time.time() - ice_start > 30.0:
+                    log_debug("WEBRTC", "Client ICE/handshake timed out after 30s")
+                    self.connection_status_changed.emit("disconnected", "🔴 Connection timed out (P2P handshake failed)")
+                    self.stop_session()
+                    return
+                await asyncio.sleep(0.5)
+
             self._last_pong = time.time()
             while self._running:
-                await asyncio.sleep(5)
-                if not self._running:
-                    break
                 if self._client_channel and handshake_done.is_set():
                     self._send_on_channel(self._client_channel, {
                         "type": "PING",
@@ -646,6 +651,7 @@ class WebRTCManager(QThread):
                         self.connection_status_changed.emit("disconnected", "🔴 Connection Lost (Streamer unreachable)")
                         self.stop_session()
                         break
+                await asyncio.sleep(5)
         finally:
             if self._client_channel:
                 try: self._client_channel.close()

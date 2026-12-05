@@ -7,7 +7,7 @@ datas = [
     ('icon.png', '.'),
     ('splash-image.png', '.'),
     ('context_help.json', '.'),
-] + collect_data_files('aiortc')
+] + ([('build_meta.json', '.')] if os.path.exists('build_meta.json') else []) + collect_data_files('aiortc')
 
 hidden_imports = [
     'PyQt6.QtGui',
@@ -79,6 +79,7 @@ excluded_modules = [
     'tkinter',
     'unittest',
     'distutils',
+    'keyboard',
 ]
 
 a = Analysis(

@@ -793,11 +793,12 @@ class PluginManager(QObject):
         for cmd, subs in list(self._command_listeners.items()):
             self._command_listeners[cmd] = [(pid, cb) for pid, cb in subs if pid != plugin_id]
         for hk in self._hotkey_hooks.pop(plugin_id, []):
-            try:
-                import keyboard
-                keyboard.remove_hotkey(hk)
-            except Exception:
-                pass
+            if isinstance(hk, list):
+                try:
+                    from input_manager import get_global_hotkey_dispatcher
+                    get_global_hotkey_dispatcher().unregister(hk)
+                except Exception:
+                    pass
         input_mgr = getattr(self.overlay, "input_manager", None) if self.overlay else None
         if input_mgr and hasattr(input_mgr, "unregister_dynamic_actions_by_prefix"):
             input_mgr.unregister_dynamic_actions_by_prefix(f"plugin.{plugin_id}.")
@@ -1161,10 +1162,17 @@ class PluginManager(QObject):
         if not hotkey_str:
             return False
         try:
-            import keyboard
-            handle = keyboard.add_hotkey(hotkey_str, _guarded)
-            self._hotkey_hooks.setdefault(plugin_id, []).append(handle)
-            return True
+            if sys.platform == "win32":
+                from input_manager import get_global_hotkey_dispatcher, parse_win32_hotkey
+                if parse_win32_hotkey(hotkey_str):
+                    hk_ids = get_global_hotkey_dispatcher().register(hotkey_str, _guarded)
+                    if hk_ids:
+                        self._hotkey_hooks.setdefault(plugin_id, []).append(hk_ids)
+                        return True
+                    return False
+                self._record_plugin_error(plugin_id, f"register_hotkey '{hotkey_str}': unsupported Win32 hotkey chord")
+                return False
+            return False
         except Exception as e:
             self._record_plugin_error(plugin_id, f"register_hotkey '{hotkey_str}': {e}")
             return False

@@ -93,6 +93,7 @@ class AutoClipEngine(QObject):
         self.log_file_path = os.path.join(
             self.logs_dir, f"stream_clips_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.txt"
         )
+        self.session_json_path = os.path.splitext(self.log_file_path)[0] + ".json"
         self.history_file_path = os.path.join(self.app_dir, "reaction_history.json")
 
         # Engine Settings
@@ -730,6 +731,10 @@ class AutoClipEngine(QObject):
         if not self.is_in_cooldown:
             log_debug("AUTOCLIP", f"{icon} PRIMARY PEAK ({label}) at {timestamp_str} (lvl={peak_lvl:.2f}, F0={peak_f0:.0f}Hz) -> {clip_range_str}")
             if self.should_log_event("primary", label, peak_lvl):
+                self._log_clip_to_file(
+                    f"[Primary Peak at {timestamp_str}] {icon} {label} -> {clip_range_str} (Primary Marker • {int(round(peak_lvl * 100))}% Hype)"
+                )
+                self._append_session_json(payload, kind="primary")
                 self._append_reaction_history(payload, kind="primary")
             self.marker_triggered.emit(payload)
             self._start_cooldown()
@@ -742,6 +747,7 @@ class AutoClipEngine(QObject):
                     self._log_clip_to_file(
                         f"[Secondary Peak at {timestamp_str}] {icon} {label} -> {clip_range_str} (Cooldown active: {self.cooldown_remaining}s left)"
                     )
+                    self._append_session_json(payload, kind="secondary")
                     self._append_reaction_history(payload, kind="secondary")
                 self.secondary_peak_logged.emit(payload)
 
@@ -766,6 +772,8 @@ class AutoClipEngine(QObject):
             "timestamp_str": timestamp_str,
             "created_at": datetime.now().isoformat(timespec="seconds"),
             "clip_range_str": clip_range_str,
+            "clip_start_sec": clip_start_sec,
+            "clip_end_sec": clip_end_sec,
             "level": max(self.current_level, dsp.get("composite_hype", 0.0)),
             "reaction_icon": icon,
             "reaction_label": label,
@@ -776,6 +784,7 @@ class AutoClipEngine(QObject):
             self._log_clip_to_file(
                 f"[Possible Peak at {timestamp_str}] {icon} {label} -> {clip_range_str} (Orange Moment)"
             )
+            self._append_session_json(payload, kind="orange")
         self.possible_peak_logged.emit(payload)
 
     def _start_cooldown(self):
@@ -834,6 +843,7 @@ class AutoClipEngine(QObject):
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         suffix = f"_{label.strip()}" if label and label.strip() else ""
         self.log_file_path = os.path.join(self.logs_dir, f"stream_clips_{stamp}{suffix}.txt")
+        self.session_json_path = os.path.splitext(self.log_file_path)[0] + ".json"
         log_debug("AUTOCLIP", f"Started new session clip log: {self.log_file_path}")
 
     def _log_clip_to_file(self, line: str):
@@ -874,10 +884,14 @@ class AutoClipEngine(QObject):
             log_debug("AUTOCLIP", f"Error opening log file: {e}")
 
     def clear_log_file(self):
-        """Empties the cooldown_clips.txt log file."""
+        """Empties the cooldown_clips.txt log file and companion session JSON."""
         try:
             with open(self.log_file_path, "w", encoding="utf-8") as f:
                 f.write(f"=== Streamer Calyx Auto-Clip / Markers Log ({datetime.now().strftime('%Y-%m-%d')}) ===\n")
+            json_path = getattr(self, "session_json_path", "")
+            if json_path and os.path.exists(json_path):
+                with open(json_path, "w", encoding="utf-8") as jf:
+                    json.dump([], jf)
             log_debug("AUTOCLIP", "cooldown_clips.txt cleared.")
         except Exception as e:
             log_debug("AUTOCLIP", f"Error clearing log file: {e}")
@@ -928,21 +942,44 @@ class AutoClipEngine(QObject):
             log_debug("AUTOCLIP", f"Could not load reaction_history.json: {e}")
         return []
 
-    def _append_reaction_history(self, payload: dict, kind: str = "primary"):
-        entry = {
+    def _build_session_entry(self, payload: dict, kind: str = "primary") -> dict:
+        """Normalizes a peak payload for reaction_history.json and session JSON logs."""
+        pos = int(payload.get("position_seconds", 0))
+        return {
             "created_at": payload.get("created_at", datetime.now().isoformat(timespec="seconds")),
-            "position_seconds": int(payload.get("position_seconds", 0)),
+            "position_seconds": pos,
             "timestamp_str": payload.get("timestamp_str", "00:00"),
-            "clip_start_sec": int(payload.get("clip_start_sec", 0)),
-            "clip_end_sec": int(payload.get("clip_end_sec", 0)),
+            "clip_start_sec": int(payload.get("clip_start_sec", max(0, pos - 40))),
+            "clip_end_sec": int(payload.get("clip_end_sec", pos + 20)),
             "reaction_icon": payload.get("reaction_icon", "💬"),
             "reaction_label": payload.get("reaction_label", "Elevated Excitement"),
             "reaction_slug": payload.get("reaction_slug", "Elevated_Excitement"),
             "formatted_marker": payload.get("formatted_marker", ""),
+            "game_title": getattr(self, "game_title", "") or "",
             "f0_hz": payload.get("f0_hz", 0.0),
             "level": round(float(payload.get("level", 0.0)), 3),
             "kind": kind,
         }
+
+    def _append_session_json(self, payload: dict, kind: str = "primary"):
+        """Appends a structured marker entry to the companion per-session .json log."""
+        json_path = getattr(self, "session_json_path", "") or (os.path.splitext(self.log_file_path)[0] + ".json")
+        entry = self._build_session_entry(payload, kind=kind)
+        try:
+            items = []
+            if os.path.exists(json_path):
+                with open(json_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
+                    if isinstance(loaded, list):
+                        items = loaded
+            items.append(entry)
+            with open(json_path, "w", encoding="utf-8") as f:
+                json.dump(items, f, indent=2)
+        except Exception as e:
+            log_debug("AUTOCLIP_ERR", f"Failed to write session JSON '{json_path}': {e}")
+
+    def _append_reaction_history(self, payload: dict, kind: str = "primary"):
+        entry = self._build_session_entry(payload, kind=kind)
         self._reaction_history.append(entry)
         self._reaction_history = self._reaction_history[-500:]
         try:

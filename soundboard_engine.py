@@ -14,7 +14,11 @@ from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudio
 from debug_logger import log_debug
 
 # Directory configuration matching Streamer Calyx conventions
-APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx")
+if sys.platform == "win32":
+    _CFG_ROOT = os.environ.get("APPDATA") or os.path.expanduser("~")
+else:
+    _CFG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+APP_DIR = os.path.join(_CFG_ROOT, "StreamerCalyx")
 LOCAL_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def get_app_dir() -> str:
@@ -470,37 +474,31 @@ class SoundboardEngine(QObject):
         return False
 
     def sync_keyboard_hooks(self):
-        """Registers global OS-wide hotkeys for clips using keyboard library."""
-        try:
-            import keyboard
-        except ImportError:
-            return
-
+        """Registers global OS-wide hotkeys for clips via Win32 RegisterHotKey (no WH_KEYBOARD_LL hook)."""
         self.unbind_keyboard_hooks()
+        from input_manager import get_global_hotkey_dispatcher, parse_win32_hotkey
+        dispatcher = get_global_hotkey_dispatcher()
+
         for clip in self.clips:
             if not clip.hotkey:
                 continue
             hk = clip.hotkey.strip().lower()
-            try:
-                # Use thread-safe queued signal emission so playback is guaranteed
-                # to run on the main Qt GUI thread with an active event loop
-                keyboard.add_hotkey(hk, lambda cid=clip.id: self._req_toggle.emit(cid))
-                self._bound_hotkeys[clip.id] = hk
-            except Exception as e:
-                pass
+            if sys.platform == "win32" and parse_win32_hotkey(hk):
+                hk_ids = dispatcher.register(hk, lambda cid=clip.id: self._req_toggle.emit(cid))
+                if hk_ids:
+                    self._bound_hotkeys[clip.id] = hk_ids
 
     def unbind_keyboard_hooks(self):
         """Unregisters all bound soundboard hotkeys."""
         try:
-            import keyboard
-            for cid, hk in list(self._bound_hotkeys.items()):
-                try:
-                    keyboard.remove_hotkey(hk)
-                except Exception:
-                    pass
-            self._bound_hotkeys.clear()
+            from input_manager import get_global_hotkey_dispatcher
+            dispatcher = get_global_hotkey_dispatcher()
         except Exception:
-            pass
+            dispatcher = None
+        for cid, hk in list(self._bound_hotkeys.items()):
+            if isinstance(hk, list) and dispatcher:
+                dispatcher.unregister(hk)
+        self._bound_hotkeys.clear()
 
     # -------------------------------------------------------------
     # PERSISTENCE
@@ -512,7 +510,8 @@ class SoundboardEngine(QObject):
             "selected_device_name": self.selected_device_name,
             "clips": [c.to_dict() for c in self.clips]
         }
-        for path in [CONFIG_PATH, LOCAL_CONFIG_PATH]:
+        targets = [CONFIG_PATH] if getattr(sys, "frozen", False) else [CONFIG_PATH, LOCAL_CONFIG_PATH]
+        for path in targets:
             try:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as f:

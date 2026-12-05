@@ -8,6 +8,7 @@ __pycache__/
 build/
 dist/
 tools/
+build_meta.json
 
 # Virtual Environments
 venv/
