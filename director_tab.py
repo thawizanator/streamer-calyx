@@ -3606,7 +3606,7 @@ class DirectorTab(QWidget):
 
     def is_p2p_chat_connected(self) -> bool:
         host_ok = bool(self.host_webrtc and self.host_webrtc.isRunning())
-        client_ok = bool(self.client_webrtc and self.client_webrtc.isRunning() and self.client_webrtc.is_connected())
+        client_ok = bool(self.client_webrtc and self.client_webrtc.isRunning() and self.client_webrtc.is_connected)
         return host_ok or client_ok
 
     def send_backstage_chat(self, sender: str, packet: str) -> bool:
@@ -3614,13 +3614,13 @@ class DirectorTab(QWidget):
         if self.host_webrtc and self.host_webrtc.isRunning():
             self.host_webrtc.broadcast_peer_chat(packet, sender or "Host")
             sent = True
-        if self.client_webrtc and self.client_webrtc.isRunning() and self.client_webrtc.is_connected():
+        if self.client_webrtc and self.client_webrtc.isRunning() and self.client_webrtc.is_connected:
             self.client_webrtc.broadcast_peer_chat(packet, sender or "Director")
             sent = True
         return sent
 
     def _dispatch_peer_chat_to_plugin(self, sender: str, packet: str):
-        ov = self.overlay
+        ov = getattr(self, "overlay", None) or getattr(getattr(self, "main_win", None), "overlay", None)
         pm = getattr(ov, "plugin_manager", None) if ov else None
         if pm:
             pm.dispatch_event("peer_chat_received", {"sender": sender, "packet": packet})

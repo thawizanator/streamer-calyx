@@ -454,6 +454,26 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         finally:
             w.deleteLater()
 
+    def test_director_dispatch_peer_chat_resolves_main_win_overlay(self):
+        import types
+        from director_tab import DirectorTab
+
+        events = []
+
+        class _DummyPM:
+            def dispatch_event(self, evt, payload):
+                events.append((evt, payload))
+
+        class _DummyOv:
+            plugin_manager = _DummyPM()
+
+        class _DummyMW:
+            overlay = _DummyOv()
+
+        dt = types.SimpleNamespace(main_win=_DummyMW())
+        DirectorTab._dispatch_peer_chat_to_plugin(dt, "purplen3rd", "hello!")
+        self.assertEqual(events, [("peer_chat_received", {"sender": "purplen3rd", "packet": "hello!"})])
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
