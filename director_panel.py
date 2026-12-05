@@ -1114,6 +1114,7 @@ class DirectorPanelWindow(QWidget):
     resync_requested = pyqtSignal()
     scene_selected = pyqtSignal(int, str)
     audio_toggled = pyqtSignal(int, str, bool)
+    volume_adjusted = pyqtSignal(int, str, int)
     view_visibility_toggled = pyqtSignal(str, bool)
     orientation_changed = pyqtSignal(str)
     video_feed_toggled = pyqtSignal(bool)

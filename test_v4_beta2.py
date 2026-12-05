@@ -557,6 +557,20 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         finally:
             panel.deleteLater()
 
+    def test_director_volume_adjusted_signal_emits_without_crash(self):
+        from PyQt6.QtWidgets import QApplication
+        from director_panel import DirectorPanelWindow
+
+        app = QApplication.instance() or QApplication([])
+        panel = DirectorPanelWindow()
+        emitted = []
+        panel.volume_adjusted.connect(lambda fid, name, val: emitted.append((fid, name, val)))
+        try:
+            panel._on_volume_adjusted(0, "Discord Audio (B2)", 75)
+            self.assertEqual(emitted, [(0, "Discord Audio (B2)", 75)])
+        finally:
+            panel.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

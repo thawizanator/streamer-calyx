@@ -753,15 +753,25 @@ def set_window_immersive_dark_mode(hwnd, is_dark: bool):
         pass
 
 def get_tooltip_stylesheet(theme: str) -> str:
-    """Returns global QToolTip stylesheet matching the effective theme ('dark' or 'light')."""
+    """Returns global QToolTip + QMessageBox stylesheet matching the effective theme ('dark' or 'light')."""
     if theme == "light":
         return (
             "QToolTip { background-color: #f4f4f5; color: #18181b; "
-            "border: 1px solid #d4d4d8; border-radius: 4px; padding: 5px 8px; font-size: 11px; }"
+            "border: 1px solid #d4d4d8; border-radius: 4px; padding: 5px 8px; font-size: 11px; }\n"
+            "QMessageBox { background-color: #f4f4f6; color: #18181b; }\n"
+            "QMessageBox QLabel { color: #18181b; font-size: 13px; }\n"
+            "QMessageBox QPushButton { background-color: #f4f4f5; color: #18181b; "
+            "border: 1px solid #d4d4d8; border-radius: 5px; min-width: 70px; min-height: 24px; padding: 4px 14px; font-weight: 600; }\n"
+            "QMessageBox QTextEdit { background-color: #ffffff; color: #18181b; border: 1px solid #d4d4d8; }"
         )
     return (
         "QToolTip { background-color: #18181b; color: #efeff1; "
-        "border: 1px solid #3f3f46; border-radius: 4px; padding: 5px 8px; font-size: 11px; }"
+        "border: 1px solid #3f3f46; border-radius: 4px; padding: 5px 8px; font-size: 11px; }\n"
+        "QMessageBox { background-color: #121214; color: #efeff1; }\n"
+        "QMessageBox QLabel { color: #efeff1; font-size: 13px; }\n"
+        "QMessageBox QPushButton { background-color: #27272a; color: #efeff1; "
+        "border: 1px solid #3f3f46; border-radius: 5px; min-width: 70px; min-height: 24px; padding: 4px 14px; font-weight: 600; }\n"
+        "QMessageBox QTextEdit { background-color: #0e0e10; color: #efeff1; border: 1px solid #2d2d30; }"
     )
 
 def apply_theme_to_window(window: QWidget, preference: str = "system") -> str:

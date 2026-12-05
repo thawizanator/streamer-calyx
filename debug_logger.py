@@ -205,6 +205,16 @@ Thread: {thread_name or 'MainThread'}
                     f"<b>{CRASH_LOG_FILE}</b>"
                 )
                 msg.setDetailedText(crash_text)
+                try:
+                    import json, theme_manager
+                    pref = "system"
+                    cfg_path = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx", "config.json")
+                    if os.path.exists(cfg_path):
+                        with open(cfg_path, "r", encoding="utf-8") as cf:
+                            pref = json.load(cf).get("theme_preference", "system")
+                    theme_manager.apply_theme_to_window(msg, pref)
+                except Exception:
+                    pass
                 msg.exec()
         except Exception:
             # Fallback to win32 ctypes MessageBox if Qt fails
