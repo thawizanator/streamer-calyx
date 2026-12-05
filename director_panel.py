@@ -2510,8 +2510,9 @@ class DirectorPanelWindow(QWidget):
         rec_st = self.slobs_client.get_recording_status() if hasattr(self, "slobs_client") and self.slobs_client else "offline"
         self.update_recording_state(rec_st)
 
-        # 5. Calculate stable dock width across all scenes to prevent resizing jerks
-        self._update_stable_dock_width()
+        # 5. Calculate stable dock width only when layout structure changes (prevents slider-sync flicker)
+        if (not scenes_match) or (not audio_match) or (not faders_match) or not getattr(self, "_stable_dock_width", 0):
+            self._update_stable_dock_width()
 
         # 6. Trigger initial scene-aware reflow
         cur_sc = self.scene_buttons[self.active_scene_index] if 0 <= self.active_scene_index < len(self.scene_buttons) else None
@@ -2913,6 +2914,8 @@ class DirectorPanelWindow(QWidget):
         for b in self.scene_buttons:
             candidates.append((b.scene_name, getattr(b, "scene_raw_id", "")))
 
+        was_updates_enabled = self.updatesEnabled()
+        self.setUpdatesEnabled(False)
         self._in_size_probe = True
         try:
             for s_name, s_id in candidates:
@@ -2930,6 +2933,7 @@ class DirectorPanelWindow(QWidget):
             if self.layout():
                 self.layout().invalidate()
                 self.layout().activate()
+            self.setUpdatesEnabled(was_updates_enabled)
 
         self._stable_dock_width = max(max_w, getattr(self, "_stable_dock_width", 0) or 0)
 

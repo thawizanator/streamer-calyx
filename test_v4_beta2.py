@@ -538,6 +538,7 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
 
         app = QApplication.instance() or QApplication([])
         panel = DirectorPanelWindow()
+        panel.slobs_client = None
         try:
             scenes = [{"name": "In-Game", "id": "sc_game", "show_view_toggles": True}]
             audio = [
@@ -568,6 +569,34 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         try:
             panel._on_volume_adjusted(0, "Discord Audio (B2)", 75)
             self.assertEqual(emitted, [(0, "Discord Audio (B2)", 75)])
+        finally:
+            panel.deleteLater()
+
+    def test_director_volume_sync_does_not_flicker_view_toggles(self):
+        from PyQt6.QtWidgets import QApplication
+        from director_panel import DirectorPanelWindow
+
+        app = QApplication.instance() or QApplication([])
+        panel = DirectorPanelWindow()
+        panel.slobs_client = None
+        try:
+            scenes = [
+                {"name": "Stream Sta", "id": "s0"},
+                {"name": "In-Game", "id": "s1", "show_view_toggles": True},
+                {"name": "BRB", "id": "s2"},
+            ]
+            faders = [{"name": "Discord Audio (B2)", "id": "f1", "volume": 50}]
+            panel.load_configuration(scenes=scenes, audio=[], faders=faders)
+            panel._on_slobs_scene_switched("s1", "In-Game")
+            old_btns = dict(panel.view_toggle_buttons)
+            self.assertTrue(bool(old_btns))
+
+            # Volume-only update should not clear or recreate view toggle buttons
+            panel.volume_faders[0]._last_interaction = 0.0
+            faders2 = [{"name": "Discord Audio (B2)", "id": "f1", "volume": 80}]
+            panel.load_configuration(scenes=scenes, audio=[], faders=faders2)
+            self.assertEqual(panel.view_toggle_buttons, old_btns)
+            self.assertEqual(panel.volume_faders[0].slider.value(), 80)
         finally:
             panel.deleteLater()
 
