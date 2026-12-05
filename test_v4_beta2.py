@@ -628,6 +628,51 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             panel.deleteLater()
             diag.deleteLater()
 
+    def test_director_view_toggles_mutual_exclusion_and_hide(self):
+        from PyQt6.QtWidgets import QApplication
+        from director_panel import DirectorPanelWindow
+
+        app = QApplication.instance() or QApplication([])
+        panel = DirectorPanelWindow()
+        panel.slobs_client = None
+        sent = []
+
+        class _DummyWebRTC:
+            def isRunning(self):
+                return True
+            def send_command(self, action, target="", value=None):
+                sent.append((action, target, value))
+
+        panel.client_webrtc = _DummyWebRTC()
+        try:
+            scenes = [{"name": "In-Game", "id": "s1", "show_view_toggles": True}]
+            panel.load_configuration(scenes=scenes, audio=[], faders=[])
+            panel._on_slobs_scene_switched("s1", "In-Game")
+
+            btn_legal = panel.view_toggle_buttons["Legal-View"]
+            btn_sand = panel.view_toggle_buttons["SandMan View"]
+
+            # 1. Show Legal-View
+            btn_legal._on_click()
+            self.assertTrue(btn_legal.is_visible)
+            self.assertIn(("SET_VISIBILITY", "Legal-View", True), sent)
+
+            # 2. Show SandMan View -> must automatically hide Legal-View
+            sent.clear()
+            btn_sand._on_click()
+            self.assertTrue(btn_sand.is_visible)
+            self.assertFalse(btn_legal.is_visible)
+            self.assertIn(("SET_VISIBILITY", "Legal-View", False), sent)
+            self.assertIn(("SET_VISIBILITY", "SandMan View", True), sent)
+
+            # 3. Click SandMan View again -> must hide SandMan View
+            sent.clear()
+            btn_sand._on_click()
+            self.assertFalse(btn_sand.is_visible)
+            self.assertIn(("SET_VISIBILITY", "SandMan View", False), sent)
+        finally:
+            panel.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

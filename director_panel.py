@@ -2706,6 +2706,21 @@ class DirectorPanelWindow(QWidget):
         hotkey_hint = getattr(btn, "hotkey_hint", "") if btn else ""
         target_source = getattr(btn, "target_source", source_name) if btn else source_name
 
+        # Enforce mutual exclusion: showing one view automatically hides any other active view
+        if is_visible:
+            for other_name, other_btn in list(self.view_toggle_buttons.items()):
+                if other_name == source_name:
+                    continue
+                if getattr(other_btn, "is_visible", False):
+                    if hasattr(other_btn, "_auto_hide_timer") and other_btn._auto_hide_timer:
+                        other_btn._auto_hide_timer.stop()
+                    other_btn.set_visibility_state(False)
+                    other_target = getattr(other_btn, "target_source", other_name) or other_name
+                    if getattr(self, "client_webrtc", None) and self.client_webrtc.isRunning():
+                        self.client_webrtc.send_command("SET_VISIBILITY", target=other_target, value=False)
+                    elif hasattr(self, "slobs_client") and self.slobs_client and self.slobs_client.is_connected():
+                        self.slobs_client.set_source_visibility(other_target, False)
+
         self.view_visibility_toggled.emit(source_name, is_visible)
 
         # 1. Fire the configured hotkey sequence

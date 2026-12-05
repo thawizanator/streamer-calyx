@@ -3312,8 +3312,17 @@ class DirectorTab(QWidget):
                             break
             QTimer.singleShot(300, self._broadcast_host_state_update)
         elif cmd_act == "SET_VISIBILITY":
-            log_debug("HOST_BOUNCER", f"Executing validated SET_VISIBILITY -> '{target}' ({sanitized.get('visible')})")
-            self.slobs_client.set_source_visibility(target, sanitized.get("visible", True))
+            vis_val = bool(sanitized.get("visible", True))
+            log_debug("HOST_BOUNCER", f"Executing validated SET_VISIBILITY -> '{target}' ({vis_val})")
+            if vis_val:
+                t_low = str(target or "").strip().lower()
+                for peer_view in ("SandMan View", "Legal-View"):
+                    if peer_view.lower() != t_low and (
+                        ("sandman" in t_low and "legal" in peer_view.lower())
+                        or ("legal" in t_low and "sandman" in peer_view.lower())
+                    ):
+                        self.slobs_client.set_source_visibility(peer_view, False)
+            self.slobs_client.set_source_visibility(target, vis_val)
             QTimer.singleShot(300, self._broadcast_host_state_update)
         elif cmd_act == "PLAY_SOUND":
             clip_id = sanitized.get("clip_id") or sanitized.get("target") or ""
@@ -3555,8 +3564,11 @@ class DirectorTab(QWidget):
             view_toggles = state.get("view_toggles", {})
             if view_toggles:
                 for v_name, vis in view_toggles.items():
-                    if v_name in self.panel_window.view_toggle_buttons:
-                        self.panel_window.view_toggle_buttons[v_name].set_visibility_state(vis)
+                    vn_low = str(v_name).strip().lower()
+                    for b_key, b_obj in self.panel_window.view_toggle_buttons.items():
+                        ts_low = getattr(b_obj, "target_source", "").strip().lower()
+                        if b_key.strip().lower() == vn_low or ts_low == vn_low:
+                            b_obj.set_visibility_state(bool(vis))
 
             rec_status = state.get("recording_status")
             if rec_status and hasattr(self.slobs_client, "_recording_status"):
