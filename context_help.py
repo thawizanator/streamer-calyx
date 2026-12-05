@@ -216,7 +216,8 @@ class ContextHelpDialog(QDialog):
         lay.addLayout(btn_row)
 
         try:
-            theme_manager.apply_theme_to_window(self, "system")
+            pref = getattr(getattr(parent, "overlay", None), "theme_preference", "system")
+            theme_manager.apply_theme_to_window(self, pref)
         except Exception:
             pass
 

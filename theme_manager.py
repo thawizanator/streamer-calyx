@@ -1,6 +1,6 @@
 import os
 import sys
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QToolTip, QWidget
 from PyQt6.QtGui import QPalette, QColor, QPixmap, QPainter, QPen, QPainterPath
 from PyQt6.QtCore import Qt
 
@@ -445,14 +445,6 @@ DARK_STYLESHEET = """
         padding: 4px 14px;
         font-weight: 600;
     }
-    QToolTip {
-        background-color: #18181b;
-        color: #efeff1;
-        border: 1px solid #3f3f46;
-        border-radius: 4px;
-        padding: 5px 8px;
-        font-size: 11px;
-    }
     QWidget {
         color: #efeff1;
         font-family: 'Segoe UI', -apple-system, sans-serif;
@@ -760,6 +752,18 @@ def set_window_immersive_dark_mode(hwnd, is_dark: bool):
     except Exception:
         pass
 
+def get_tooltip_stylesheet(theme: str) -> str:
+    """Returns global QToolTip stylesheet matching the effective theme ('dark' or 'light')."""
+    if theme == "light":
+        return (
+            "QToolTip { background-color: #f4f4f5; color: #18181b; "
+            "border: 1px solid #d4d4d8; border-radius: 4px; padding: 5px 8px; font-size: 11px; }"
+        )
+    return (
+        "QToolTip { background-color: #18181b; color: #efeff1; "
+        "border: 1px solid #3f3f46; border-radius: 4px; padding: 5px 8px; font-size: 11px; }"
+    )
+
 def apply_theme_to_window(window: QWidget, preference: str = "system") -> str:
     """
     Applies the appropriate theme to the specified window and the global application.
@@ -772,6 +776,8 @@ def apply_theme_to_window(window: QWidget, preference: str = "system") -> str:
     app = QApplication.instance()
     if app:
         app.setPalette(palette)
+        app.setStyleSheet(get_tooltip_stylesheet(effective))
+    QToolTip.setPalette(palette)
 
     if window:
         window.setPalette(palette)

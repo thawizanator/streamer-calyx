@@ -432,6 +432,28 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             context_help.unregister_plugin_help(plugin_id)
             root.deleteLater()
 
+    def test_tooltip_theme_follows_preference_no_white_on_white(self):
+        import theme_manager
+        from PyQt6.QtWidgets import QApplication, QToolTip, QWidget
+        from PyQt6.QtGui import QPalette
+
+        app = QApplication.instance() or QApplication([])
+        w = QWidget()
+        try:
+            theme_manager.apply_theme_to_window(w, "dark")
+            self.assertIn("#18181b", app.styleSheet())
+            self.assertIn("#efeff1", app.styleSheet())
+            self.assertEqual(QToolTip.palette().color(QPalette.ColorRole.ToolTipBase).name(), "#18181b")
+            self.assertEqual(QToolTip.palette().color(QPalette.ColorRole.ToolTipText).name(), "#efeff1")
+
+            theme_manager.apply_theme_to_window(w, "light")
+            self.assertIn("#f4f4f5", app.styleSheet())
+            self.assertIn("#18181b", app.styleSheet())
+            self.assertEqual(QToolTip.palette().color(QPalette.ColorRole.ToolTipBase).name(), "#ffffff")
+            self.assertEqual(QToolTip.palette().color(QPalette.ColorRole.ToolTipText).name(), "#18181b")
+        finally:
+            w.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
