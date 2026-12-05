@@ -1526,16 +1526,18 @@ class DirectorTab(QWidget):
     def _sync_permissions_file(self):
         try:
             app_path = get_permissions_file_path()
+            os.makedirs(os.path.dirname(app_path), exist_ok=True)
             with open(app_path, "w", encoding="utf-8") as f:
                 json.dump(self.user_permissions, f, indent=4)
         except Exception as e:
             log_debug("DIRECTOR", f"Could not sync APPDATA director_permissions.json: {e}")
-        try:
-            local_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "director_permissions.json")
-            with open(local_path, "w", encoding="utf-8") as f:
-                json.dump(self.user_permissions, f, indent=4)
-        except Exception:
-            pass
+        if not getattr(sys, "frozen", False):
+            try:
+                local_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "director_permissions.json")
+                with open(local_path, "w", encoding="utf-8") as f:
+                    json.dump(self.user_permissions, f, indent=4)
+            except Exception:
+                pass
 
     def _load_permissions_file(self) -> dict:
         for path in [
@@ -3321,7 +3323,10 @@ class DirectorTab(QWidget):
                         ("sandman" in t_low and "legal" in peer_view.lower())
                         or ("legal" in t_low and "sandman" in peer_view.lower())
                     ):
+                        if self.slobs_client.get_source_visibility(peer_view):
+                            self._fire_scene_hotkey_for_target(peer_view)
                         self.slobs_client.set_source_visibility(peer_view, False)
+            self._fire_scene_hotkey_for_target(target)
             self.slobs_client.set_source_visibility(target, vis_val)
             QTimer.singleShot(300, self._broadcast_host_state_update)
         elif cmd_act == "PLAY_SOUND":
@@ -3629,6 +3634,33 @@ class DirectorTab(QWidget):
             self.client_webrtc.broadcast_peer_chat(packet, sender or "Director")
             sent = True
         return sent
+
+    def _fire_scene_hotkey_for_target(self, target_name: str):
+        """Looks up the streamer's configured hotkey for a view source and fires it on the host PC."""
+        t_low = str(target_name or "").strip().lower()
+        hotkey_str = ""
+        for sc in getattr(self, "scenes", []) or []:
+            for hk in sc.get("hotkeys", []) or []:
+                hk_src = str(hk.get("source", "") or "").strip().lower()
+                hk_name = str(hk.get("name", "") or "").strip().lower()
+                if t_low and (t_low in (hk_src, hk_name) or (hk_src and hk_src in t_low)):
+                    hotkey_str = str(hk.get("hotkey", "") or "").strip()
+                    if hotkey_str:
+                        break
+            if hotkey_str:
+                break
+        if not hotkey_str:
+            if "sandman" in t_low:
+                hotkey_str = "Ctrl+Num6"
+            elif "legal" in t_low:
+                hotkey_str = "Ctrl+Num7"
+        if hotkey_str:
+            try:
+                from director_panel import DirectorPanelWindow
+                DirectorPanelWindow._fire_hotkey(hotkey_str, target_name)
+                log_debug("DIRECTOR", f"Fired host SLOBS hotkey '{hotkey_str}' for '{target_name}'")
+            except Exception as e:
+                log_debug("DIRECTOR_ERR", f"Failed firing host hotkey '{hotkey_str}' for '{target_name}': {e}")
 
     def _dispatch_peer_chat_to_plugin(self, sender: str, packet: str):
         ov = getattr(self, "overlay", None) or getattr(getattr(self, "main_win", None), "overlay", None)

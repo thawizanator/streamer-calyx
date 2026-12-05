@@ -673,6 +673,28 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         finally:
             panel.deleteLater()
 
+    def test_director_host_fires_configured_hotkey_for_view_visibility(self):
+        import types
+        from unittest.mock import patch
+        from director_tab import DirectorTab
+        from director_panel import DirectorPanelWindow
+
+        dt = types.SimpleNamespace(
+            scenes=[
+                {
+                    "name": "In-Game",
+                    "hotkeys": [
+                        {"name": "SandMan View", "hotkey": "Ctrl+Num8", "source": "SandMan View"},
+                    ],
+                }
+            ]
+        )
+        fired = []
+        with patch.object(DirectorPanelWindow, "_fire_hotkey", side_effect=lambda hk, src="": fired.append((hk, src))):
+            DirectorTab._fire_scene_hotkey_for_target(dt, "SandMan View")
+            DirectorTab._fire_scene_hotkey_for_target(dt, "Legal-View")
+        self.assertEqual(fired, [("Ctrl+Num8", "SandMan View"), ("Ctrl+Num7", "Legal-View")])
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

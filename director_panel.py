@@ -2595,7 +2595,8 @@ class DirectorPanelWindow(QWidget):
             if not ok and target != name:
                 self.slobs_client.set_audio_deflection(name, val / 100.0)
 
-    def _fire_hotkey(self, hotkey_str: str, source_name: str = ""):
+    @staticmethod
+    def _fire_hotkey(hotkey_str: str, source_name: str = ""):
         """Parses and simulates any hotkey combination (Ctrl, Alt, Shift, Win, Numpad, F-keys, letters, numbers)."""
         if not hotkey_str:
             return
@@ -2632,13 +2633,29 @@ class DirectorPanelWindow(QWidget):
             'num9': (0x69, 0x49), 'numpad9': (0x69, 0x49),
         }
 
+        special_vks = {
+            'add': 0x6B, 'plus': 0xBB,
+            'subtract': 0xBD, 'minus': 0xBD,
+            'multiply': 0x6A, 'asterisk': 0x6A, 'star': 0x6A,
+            'divide': 0x6F, '/': 0xBF,
+            'space': 0x20, 'enter': 0x0D, 'return': 0x0D,
+            'tab': 0x09, 'esc': 0x1B, 'escape': 0x1B,
+            'backspace': 0x08, 'delete': 0x2E, 'del': 0x2E,
+            'insert': 0x2D, 'home': 0x24, 'end': 0x23,
+            'pageup': 0x21, 'pagedown': 0x22,
+            'up': 0x26, 'down': 0x28, 'left': 0x25, 'right': 0x27,
+        }
+
         if main_key in numpad_map:
             vk_code, scan_code = numpad_map[main_key]
         elif sys.platform == "win32" and main_key:
             try:
                 import ctypes
                 u = ctypes.windll.user32
-                if len(main_key) == 1 and 'a' <= main_key <= 'z':
+                if main_key in special_vks:
+                    vk_code = special_vks[main_key]
+                    scan_code = u.MapVirtualKeyW(vk_code, 0)
+                elif len(main_key) == 1 and 'a' <= main_key <= 'z':
                     vk_code = ord(main_key.upper())
                     scan_code = u.MapVirtualKeyW(vk_code, 0)
                 elif len(main_key) == 1 and '0' <= main_key <= '9':
@@ -2652,25 +2669,7 @@ class DirectorPanelWindow(QWidget):
             except Exception:
                 pass
 
-        # 1. Fire via python keyboard library
-        try:
-            import keyboard
-            for m_name, m_vk, m_scan in mods:
-                keyboard.press(m_scan)
-            if scan_code:
-                keyboard.press(scan_code)
-                time.sleep(0.02)
-                keyboard.release(scan_code)
-            for m_name, m_vk, m_scan in reversed(mods):
-                keyboard.release(m_scan)
-        except Exception:
-            try:
-                import keyboard
-                keyboard.send(hotkey_str)
-            except Exception:
-                pass
-
-        # 2. Fire via Windows Win32 API keybd_event
+        # Fire via Windows Win32 API keybd_event (avoids importing `keyboard` WH_KEYBOARD_LL hook library)
         if sys.platform == "win32":
             try:
                 import ctypes
@@ -2723,16 +2722,18 @@ class DirectorPanelWindow(QWidget):
 
         self.view_visibility_toggled.emit(source_name, is_visible)
 
-        # 1. Fire the configured hotkey sequence
+        # Remote Director PC: send command to Streamer host (host fires the SLOBS hotkey + sets visibility)
+        if target_source and getattr(self, "client_webrtc", None) and self.client_webrtc.isRunning():
+            self.client_webrtc.send_command("SET_VISIBILITY", target=target_source, value=is_visible)
+            return
+
+        # Local Streamer PC: fire configured hotkey first, then ensure SLOBS visibility matches
         if hotkey_hint:
             self._fire_hotkey(hotkey_hint, target_source)
         else:
             self._fire_view_hotkey(source_name)
 
-        # 2. Also set visibility directly via live SLOBS RPC or WebRTC for target source
-        if target_source and getattr(self, "client_webrtc", None) and self.client_webrtc.isRunning():
-            self.client_webrtc.send_command("SET_VISIBILITY", target=target_source, value=is_visible)
-        elif target_source and hasattr(self, "slobs_client") and self.slobs_client and self.slobs_client.is_connected():
+        if target_source and hasattr(self, "slobs_client") and self.slobs_client and self.slobs_client.is_connected():
             self.slobs_client.set_source_visibility(target_source, is_visible)
 
     def _on_slobs_source_visibility_changed(self, source_name: str, is_visible: bool):
