@@ -2861,26 +2861,12 @@ class DirectorPanelWindow(QWidget):
                         vis = self.slobs_client.get_source_visibility(v_source)
                         btn_v.set_visibility_state(vis)
 
-        # 2. View Toggle Names that should NEVER be shown in audio buttons or faders
-        view_names = {"legal-view", "sandman view"}
-        if hasattr(self, "view_toggle_buttons"):
-            for vn in self.view_toggle_buttons.keys():
-                view_names.add(vn.strip().lower())
-                btn_obj = self.view_toggle_buttons[vn]
-                ts = getattr(btn_obj, "target_source", "")
-                if ts:
-                    view_names.add(ts.strip().lower())
-
-        # 3. Scoping Audio Mute Buttons
+        # 2. Scoping Audio Mute Buttons
         allowed_audio = sc_config.get("audio_sources") if sc_config else None
         is_break_or_start = any(k in s_name_lower for k in ["start", "brb", "break", "end", "be right"])
 
         for b in self.audio_buttons:
             bn_lower = b.audio_name.strip().lower()
-            if bn_lower in view_names:
-                b.setVisible(False)
-                continue
-
             if allowed_audio is not None and len(allowed_audio) > 0:
                 match = self._is_audio_match_with_aliases(b.audio_name, getattr(b, "audio_raw_id", ""), allowed_audio)
                 b.setVisible(match)
@@ -2891,16 +2877,12 @@ class DirectorPanelWindow(QWidget):
 
         self._reflow_audio_grid()
 
-        # 4. Scoping Volume Faders: strictly show only audio channels on the selected scene
+        # 3. Scoping Volume Faders: strictly show only audio channels on the selected scene
         allowed_faders = sc_config.get("faders") if sc_config else None
         target_fader_whitelist = allowed_faders if (allowed_faders is not None and len(allowed_faders) > 0) else allowed_audio
 
         for f in self.volume_faders:
             fn_lower = f.fader_name.strip().lower()
-            if fn_lower in view_names:
-                f.setVisible(False)
-                continue
-
             if target_fader_whitelist is not None and len(target_fader_whitelist) > 0:
                 match = self._is_audio_match_with_aliases(f.fader_name, getattr(f, "fader_raw_id", ""), target_fader_whitelist)
                 f.setVisible(match)

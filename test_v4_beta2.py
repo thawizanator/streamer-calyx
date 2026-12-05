@@ -532,6 +532,31 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             app.removeEventFilter(guard)
             scroll.deleteLater()
 
+    def test_director_audio_mute_pool_does_not_hide_view_named_sources(self):
+        from PyQt6.QtWidgets import QApplication
+        from director_panel import DirectorPanelWindow
+
+        app = QApplication.instance() or QApplication([])
+        panel = DirectorPanelWindow()
+        try:
+            scenes = [{"name": "In-Game", "id": "sc_game", "show_view_toggles": True}]
+            audio = [
+                {"name": "Everyone (b3)", "id": "a1", "muted": False},
+                {"name": "Microphone (b1)", "id": "a2", "muted": False},
+                {"name": "Discord Audio (B2)", "id": "a3", "muted": False},
+                {"name": "SandMan View", "id": "a4", "muted": False},
+                {"name": "Legal-View", "id": "a5", "muted": False},
+            ]
+            panel.load_configuration(scenes=scenes, audio=audio, faders=[])
+            panel._apply_scene_scoping("In-Game", "sc_game")
+            visible_audio = [b.audio_name for b in panel.audio_buttons if not b.isHidden()]
+            self.assertEqual(
+                visible_audio,
+                ["Everyone (b3)", "Microphone (b1)", "Discord Audio (B2)", "SandMan View", "Legal-View"],
+            )
+        finally:
+            panel.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
