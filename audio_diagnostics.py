@@ -92,7 +92,10 @@ class AudioDiagnosticsDialog(QDialog):
         self.engine = engine
         self.setObjectName("AudioDiagnosticsDialog")
         self.setWindowTitle("🎙️ Audio Input Diagnostics & Calibration Suite")
-        self.resize(740, 740)
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.setSizeGripEnabled(True)
+        self.setMinimumSize(520, 420)
+        self._fit_to_screen(740, 680)
 
         # Capture / Sampling State
         self.is_testing = False
@@ -120,6 +123,22 @@ class AudioDiagnosticsDialog(QDialog):
 
         pref = getattr(self.overlay_app, "theme_preference", "system") if self.overlay_app else "system"
         theme_manager.apply_theme_to_window(self, pref)
+
+    def _fit_to_screen(self, target_w: int, target_h: int):
+        """Sizes and centers the dialog within the active screen's available work area."""
+        from PyQt6.QtWidgets import QApplication
+        scr = (self.parentWidget().screen() if self.parentWidget() else None) or QApplication.primaryScreen()
+        if scr:
+            avail = scr.availableGeometry()
+            w = min(target_w, max(520, avail.width() - 40))
+            h = min(target_h, max(420, avail.height() - 60))
+            self.resize(w, h)
+            self.move(
+                avail.x() + max(0, (avail.width() - w) // 2),
+                avail.y() + max(0, (avail.height() - h) // 2),
+            )
+        else:
+            self.resize(target_w, target_h)
 
     def _reset_sample_stats(self):
         self.samples_level = []

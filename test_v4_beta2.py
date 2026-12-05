@@ -600,6 +600,34 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         finally:
             panel.deleteLater()
 
+    def test_director_close_button_always_far_right_and_audio_diag_resizable(self):
+        from PyQt6.QtWidgets import QApplication
+        from director_panel import DirectorPanelWindow
+        from audio_diagnostics import AudioDiagnosticsDialog
+
+        app = QApplication.instance() or QApplication([])
+        panel = DirectorPanelWindow()
+        panel.slobs_client = None
+        diag = AudioDiagnosticsDialog()
+        try:
+            # Director close button must stay the last widget in _top_bar_layout across orientation flips
+            panel.toggle_orientation()
+            last_vert = panel._top_bar_layout.itemAt(panel._top_bar_layout.count() - 1).widget()
+            self.assertIs(last_vert, panel.btn_close)
+
+            panel.toggle_orientation()
+            last_horiz = panel._top_bar_layout.itemAt(panel._top_bar_layout.count() - 1).widget()
+            self.assertIs(last_horiz, panel.btn_close)
+
+            # Audio diagnostics dialog must be resizable with size grip and fit within available screen height
+            self.assertTrue(diag.isSizeGripEnabled())
+            self.assertLessEqual(diag.minimumHeight(), 420)
+            avail = QApplication.primaryScreen().availableGeometry()
+            self.assertLessEqual(diag.height(), avail.height())
+        finally:
+            panel.deleteLater()
+            diag.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

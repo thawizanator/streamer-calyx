@@ -1441,11 +1441,11 @@ class DirectorPanelWindow(QWidget):
         self._icon_drawer_grid.setContentsMargins(10, 10, 10, 10)
         self._icon_drawer_grid.setSpacing(6)
 
-        btn_close = QPushButton("✕")
-        btn_close.setFixedSize(20, 20)
-        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_close.setToolTip("Close Stream Director Dock")
-        btn_close.setStyleSheet("""
+        self.btn_close = QPushButton("✕")
+        self.btn_close.setFixedSize(20, 20)
+        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close.setToolTip("Close Stream Director Dock")
+        self.btn_close.setStyleSheet("""
             QPushButton {
                 background: #27272a;
                 color: #a1a1aa;
@@ -1460,8 +1460,8 @@ class DirectorPanelWindow(QWidget):
                 border-color: #dc2626;
             }
         """)
-        btn_close.clicked.connect(self.close)
-        top_bar.addWidget(btn_close)
+        self.btn_close.clicked.connect(self.close)
+        top_bar.addWidget(self.btn_close)
         root.addLayout(top_bar)
         self.root_layout = root
 
@@ -2037,6 +2037,9 @@ class DirectorPanelWindow(QWidget):
                 self._top_bar_layout.insertWidget(insert_idx, b)
                 insert_idx += 1
                 b.show()
+        if hasattr(self, "btn_close") and self.btn_close:
+            self._top_bar_layout.removeWidget(self.btn_close)
+            self._top_bar_layout.addWidget(self.btn_close)
 
     def _toggle_icon_drawer(self):
         if not hasattr(self, "_icon_drawer_popup"):
