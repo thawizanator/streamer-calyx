@@ -31,13 +31,8 @@ def obfuscate_str(data_str: str, key: int = 140) -> str:
     return "".join(chr(ord(c) ^ key) for c in data_str)
 
 def get_permissions_file_path() -> str:
-    appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
-    app_folder = os.path.join(appdata_root, "StreamerCalyx")
-    if not os.path.exists(app_folder):
-        try:
-            os.makedirs(app_folder, exist_ok=True)
-        except Exception:
-            pass
+    from platform_utils import get_app_data_dir
+    app_folder = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
     return os.path.join(app_folder, "director_permissions.json")
 
 class NoScrollComboBox(QComboBox):
@@ -2685,30 +2680,8 @@ class DirectorTab(QWidget):
         QTimer.singleShot(3500, self.panel_window.force_topmost)
 
     def _find_chromium_browser(self) -> str | None:
-        if sys.platform != "win32":
-            return None
-        import winreg
-        # 1. Check registry App Paths
-        for app in ["chrome.exe", "msedge.exe", "brave.exe"]:
-            try:
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{app}") as k:
-                    val, _ = winreg.QueryValueEx(k, "")
-                    if val and os.path.exists(val):
-                        return val
-            except Exception:
-                pass
-        # 2. Check well-known filesystem paths
-        candidates = [
-            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
-            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
-        ]
-        for p in candidates:
-            if os.path.exists(p):
-                return p
-        return None
+        from platform_utils import find_chromium_browser
+        return find_chromium_browser()
 
     def _launch_stream_browser(self, url: str, target_mon: int, dock_top_y: int):
         # Don't spawn duplicate browser process if already active

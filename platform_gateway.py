@@ -25,13 +25,13 @@ from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 from debug_logger import log_debug
 from twitch_worker import TwitchCommandWorker
+from platform_utils import get_app_data_dir
 
 YOUTUBE_OAUTH_PORT = 17564
 KICK_OAUTH_PORT = 17565
 
 YOUTUBE_MARKERS_FILE = os.path.join(
-    os.environ.get("APPDATA", os.path.expanduser("~")),
-    "StreamerCalyx",
+    get_app_data_dir("StreamerCalyx", migrate_legacy=False),
     "youtube_markers.json",
 )
 

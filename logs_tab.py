@@ -217,24 +217,26 @@ class LogsTab(QWidget):
             QTimer.singleShot(1500, lambda: self.btn_copy.setText("📋 Copy Log"))
 
     def _open_logs_folder(self):
+        from platform_utils import get_app_data_dir, open_path_in_os
         ldir = get_logs_dir()
         if ldir and os.path.exists(ldir):
-            os.startfile(ldir)
+            open_path_in_os(ldir)
         else:
-            appdata = os.environ.get("APPDATA", "")
-            sc_dir = os.path.join(appdata, "StreamerCalyx")
+            sc_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
             if os.path.exists(sc_dir):
-                os.startfile(sc_dir)
+                open_path_in_os(sc_dir)
 
     def _open_debug_file(self):
+        from platform_utils import open_path_in_os
         f = get_mirror_log_path() or get_debug_log_path()
         if f and os.path.exists(f):
-            os.startfile(f)
+            open_path_in_os(f)
 
     def _open_crash_file(self):
+        from platform_utils import open_path_in_os
         f = get_crash_log_path()
         if f and os.path.exists(f):
-            os.startfile(f)
+            open_path_in_os(f)
 
     def _prune_logs_now(self):
         prune_old_logs(max_days=7)

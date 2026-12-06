@@ -24,6 +24,8 @@ except ImportError:
         return None
 
 
+from platform_utils import get_app_data_dir, open_path_in_os
+
 class AutoClipEngine(QObject):
     """
     Background engine for real-time audio peak reaction & hype moment detection.
@@ -86,7 +88,7 @@ class AutoClipEngine(QObject):
 
     def __init__(self, parent=None, app_dir=None):
         super().__init__(parent)
-        self.app_dir = app_dir or os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx")
+        self.app_dir = app_dir or get_app_data_dir("StreamerCalyx", migrate_legacy=False)
         os.makedirs(self.app_dir, exist_ok=True)
         self.logs_dir = os.path.join(self.app_dir, "clip_logs")
         os.makedirs(self.logs_dir, exist_ok=True)
@@ -879,7 +881,7 @@ class AutoClipEngine(QObject):
         try:
             if not os.path.exists(self.log_file_path):
                 self._log_clip_to_file("Log file initialized.")
-            os.startfile(self.log_file_path)
+            open_path_in_os(self.log_file_path)
         except Exception as e:
             log_debug("AUTOCLIP", f"Error opening log file: {e}")
 

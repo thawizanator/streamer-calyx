@@ -8,11 +8,19 @@ from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import PYQT_VERSION_STR
 
 from updater import CURRENT_VERSION, get_full_version_string, get_build_commit
+from platform_utils import get_app_data_dir, get_linux_distro_info, get_linux_session_type, is_linux, is_windows
 
-APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx")
+APP_DIR = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
 
 def check_vcredist():
-    """Checks for presence of Microsoft Visual C++ 2015-2022 Redistributable (msvcp140.dll)."""
+    """Checks C++ / Linux desktop runtime availability."""
+    if not is_windows():
+        if is_linux():
+            distro = get_linux_distro_info()
+            session = get_linux_session_type()
+            return f"{distro} (Session: {session})"
+        return platform.system()
+
     sys_root = os.environ.get("SystemRoot", r"C:\Windows")
     sys32 = os.path.join(sys_root, "System32", "msvcp140.dll")
     sys_wow64 = os.path.join(sys_root, "SysWOW64", "msvcp140.dll")
@@ -76,6 +84,9 @@ def sanitize_text(text: str) -> str:
     user_prof = os.environ.get("USERPROFILE", "")
     if user_prof:
         text = text.replace(user_prof, r"C:\Users\<User>")
+    home_dir = os.path.expanduser("~")
+    if home_dir and home_dir != "~":
+        text = text.replace(home_dir, "~")
     
     text = re.sub(r'oauth:[a-zA-Z0-9]{20,}', 'oauth:<REDACTED>', text)
     text = re.sub(r'token[\'"]?\s*[:=]\s*[\'"][a-zA-Z0-9]{20,}[\'"]', 'token: "<REDACTED>"', text)

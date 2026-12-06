@@ -587,22 +587,15 @@ class CyclerTab(QWidget):
         )
 
     def _open_output_folder(self):
+        from platform_utils import open_path_in_os
         folder = os.path.dirname(DEFAULT_CYCLER_FILE)
-        try:
-            subprocess.Popen(f'explorer "{os.path.normpath(folder)}"')
-        except Exception:
-            try:
-                os.startfile(folder)
-            except Exception:
-                pass
+        open_path_in_os(folder)
 
     def _open_output_file(self):
+        from platform_utils import open_path_in_os
         if not os.path.exists(DEFAULT_CYCLER_FILE):
             self.engine._publish_current_state()
-        try:
-            os.startfile(DEFAULT_CYCLER_FILE)
-        except Exception:
-            pass
+        open_path_in_os(DEFAULT_CYCLER_FILE)
 
     def _persist_settings(self):
         if hasattr(self.main_win, "overlay") and hasattr(self.main_win.overlay, "save_settings"):

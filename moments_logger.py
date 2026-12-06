@@ -2,27 +2,9 @@ import os
 import json
 import time
 import datetime
-import ctypes
 from PyQt6.QtCore import QObject, pyqtSignal
 from debug_logger import log_debug
-
-
-def get_active_window_title() -> str:
-    """Returns the foreground window title on Windows, or 'Desktop' if unavailable."""
-    try:
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
-            return "Desktop"
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return "Desktop"
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = buf.value.strip()
-        return title if title else "Desktop"
-    except Exception:
-        return "Desktop"
+from platform_utils import get_active_window_title
 
 
 class MomentsLogger(QObject):

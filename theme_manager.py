@@ -3,11 +3,11 @@ import sys
 from PyQt6.QtWidgets import QApplication, QToolTip, QWidget
 from PyQt6.QtGui import QPalette, QColor, QPixmap, QPainter, QPen, QPainterPath
 from PyQt6.QtCore import Qt
+from platform_utils import get_app_data_dir, detect_linux_theme, is_linux
 
 def get_checkmark_icon_path() -> str:
     """Returns absolute path with forward slashes to the checkmark icon, creating it if needed."""
-    app_data = os.environ.get("APPDATA", "")
-    target_dir = os.path.join(app_data, "StreamerCalyx") if app_data else os.path.dirname(__file__)
+    target_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception:
@@ -34,8 +34,7 @@ def get_checkmark_icon_path() -> str:
 
 def get_dropdown_arrow_path(theme: str = "dark", disabled: bool = False) -> str:
     """Returns absolute path with forward slashes to the dropdown chevron icon, creating it if needed."""
-    app_data = os.environ.get("APPDATA", "")
-    target_dir = os.path.join(app_data, "StreamerCalyx") if app_data else os.path.dirname(__file__)
+    target_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception:
@@ -85,7 +84,7 @@ def detect_system_theme() -> str:
         except Exception:
             pass
 
-    # 2. Check Windows Registry fallback
+    # 2. Check Windows Registry or Linux Desktop (GNOME/KDE) fallback
     if sys.platform == "win32":
         try:
             import winreg
@@ -98,6 +97,8 @@ def detect_system_theme() -> str:
             return "light" if val == 1 else "dark"
         except Exception:
             pass
+    elif is_linux():
+        return detect_linux_theme()
 
     return "dark"
 

@@ -141,7 +141,7 @@ def _select_release_asset_url(assets) -> str:
     if sys.platform == "win32":
         exts = (".exe",)
     else:
-        exts = (".appimage", ".deb", ".tar.gz")
+        exts = (".appimage", ".rpm", ".tar.gz", ".deb")
     fallback = ""
     for asset in assets or []:
         name = str(asset.get("name", "")).lower()
@@ -328,7 +328,12 @@ def apply_update_and_restart(downloaded_exe, current_exe=None):
         )
         return True, "Update scheduled"
 
-    # Linux / POSIX replacement
+    # Linux / POSIX replacement (AppImage direct swap or open archive/RPM in file manager)
+    low_dl = downloaded_exe.lower()
+    if low_dl.endswith((".rpm", ".deb", ".tar.gz")):
+        from platform_utils import reveal_file_in_file_manager
+        reveal_file_in_file_manager(downloaded_exe)
+        return False, f"Downloaded Linux package saved to {downloaded_exe}"
     try:
         os.chmod(downloaded_exe, 0o755)
         os.replace(downloaded_exe, current_exe)

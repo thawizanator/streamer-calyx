@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QTextEdit, QPushButton, QCheckBox, QGroupBox, QListWidget,
-    QMessageBox, QApplication, QFrame
+    QMessageBox, QApplication, QFrame, QComboBox
 )
 from PyQt6.QtGui import QIcon, QGuiApplication
 
@@ -122,11 +122,41 @@ class BugReportDialog(QDialog):
         lbl_desc.setWordWrap(True)
         main_layout.addWidget(lbl_desc)
 
-        # Section 1: Issue Title
-        main_layout.addWidget(QLabel("<b>Issue Title:</b> <span style='color: #ef4444;'>*</span>"))
+        # Section 1: Issue Title & App Version
+        row_title_ver = QHBoxLayout()
+        row_title_ver.setSpacing(10)
+
+        col_title = QVBoxLayout()
+        col_title.addWidget(QLabel("<b>Issue Title:</b> <span style='color: #ef4444;'>*</span>"))
         self.edit_title = QLineEdit()
         self.edit_title.setPlaceholderText("Brief summary (e.g. Border overlay flickers on secondary monitor)")
-        main_layout.addWidget(self.edit_title)
+        col_title.addWidget(self.edit_title)
+        row_title_ver.addLayout(col_title, stretch=3)
+
+        col_ver = QVBoxLayout()
+        col_ver.addWidget(QLabel("<b>App Version:</b>"))
+        self.combo_version = QComboBox()
+        self.combo_version.setEditable(True)
+        detected_ver = get_full_version_string()
+        ver_options = [
+            detected_ver,
+            f"v{CURRENT_VERSION}",
+            "v4.0.0-beta.1",
+            "v3.0.0",
+            "v2.5.2",
+        ]
+        # Deduplicate preserving order
+        seen_vers = set()
+        for v in ver_options:
+            if v and v not in seen_vers:
+                self.combo_version.addItem(v)
+                seen_vers.add(v)
+        self.combo_version.setCurrentText(detected_ver)
+        self.combo_version.setToolTip("Automatically detected version (you can also select or type a different version)")
+        col_ver.addWidget(self.combo_version)
+        row_title_ver.addLayout(col_ver, stretch=1)
+
+        main_layout.addLayout(row_title_ver)
 
         # Section 2: Problem Description
         main_layout.addWidget(QLabel("<b>Problem Description:</b> <span style='color: #ef4444;'>*</span>"))
@@ -276,6 +306,7 @@ class BugReportDialog(QDialog):
         """Constructs (title, full_markdown_body, concise_github_url_body)."""
         title = self.edit_title.text().strip()
         desc = self.edit_desc.toPlainText().strip()
+        app_ver = self.combo_version.currentText().strip() or get_full_version_string()
 
         steps = []
         for i in range(self.list_steps.count()):
@@ -283,6 +314,7 @@ class BugReportDialog(QDialog):
 
         # Markdown assembly
         md = []
+        md.append(f"**App Version:** `{app_ver}`\n")
         md.append(f"### 📝 Problem Description\n{desc}\n")
 
         md.append("### 🔄 Steps to Reproduce")
@@ -348,16 +380,11 @@ class BugReportDialog(QDialog):
         )
 
     def _reveal_file_in_explorer(self, filepath: str):
-        """Opens Windows Explorer with the target file highlighted."""
+        """Opens the OS file manager with the target file highlighted."""
         if not filepath or not os.path.exists(filepath):
             return
-        try:
-            subprocess.Popen(f'explorer /select,"{os.path.normpath(filepath)}"')
-        except Exception:
-            try:
-                os.startfile(os.path.dirname(filepath))
-            except Exception:
-                pass
+        from platform_utils import reveal_file_in_file_manager
+        reveal_file_in_file_manager(filepath)
 
     def _submit_to_github(self):
         title = self.edit_title.text().strip()

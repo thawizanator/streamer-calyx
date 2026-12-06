@@ -21,10 +21,10 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 
 from debug_logger import log_debug
+from platform_utils import get_app_data_dir
 
 PLUGINS_ROOT_DIR = os.path.join(
-    os.environ.get("APPDATA", os.path.expanduser("~")),
-    "StreamerCalyx",
+    get_app_data_dir("StreamerCalyx", migrate_legacy=False),
     "plugins",
 )
 PLUGIN_STATE_FILE = os.path.join(PLUGINS_ROOT_DIR, "plugin_state.json")
@@ -154,6 +154,19 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
         "icon": "💬",
         "permissions": ["chat_read", "chat_send", "broadcast_events", "network", "config_storage", "overlay_toast", "service_provider"],
         "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.multichat.calyxplugin",
+    },
+    {
+        "id": "calyx.higher_lower",
+        "name": "Higher or Lower Card Game",
+        "version": "1.1.0",
+        "author": "ThaWizanator",
+        "date": "2026-12-06",
+        "signed": True,
+        "description": "Interactive viewer vs viewer (or viewer vs BOT) Higher or Lower card battle overlay for OBS/SLOBS with StreamElements & Streamlabs loyalty points wagering.",
+        "category": "PLUGINS",
+        "icon": "🃏",
+        "permissions": ["chat_read", "chat_send", "broadcast_events", "config_storage", "overlay_toast", "loyalty_read", "loyalty_write"],
+        "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.higher_lower.calyxplugin",
     },
 ]
 
@@ -1021,6 +1034,22 @@ class PluginManager(QObject):
             except Exception as e:
                 last_err = f"Download failed: {e}"
         if not data:
+            # Offline / local bundle fallback: check bundled plugins/<plugin_id>.calyxplugin
+            candidate_bases = [os.path.dirname(os.path.abspath(__file__))]
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                candidate_bases.insert(0, meipass)
+            for base in candidate_bases:
+                local_pkg = os.path.join(base, "plugins", f"{plugin_id}.calyxplugin")
+                if os.path.isfile(local_pkg):
+                    try:
+                        with open(local_pkg, "rb") as lf:
+                            data = lf.read()
+                        if data:
+                            break
+                    except Exception:
+                        pass
+        if not data:
             return False, last_err or "Downloaded archive is empty."
         try:
             os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
@@ -1172,6 +1201,14 @@ class PluginManager(QObject):
                     return False
                 self._record_plugin_error(plugin_id, f"register_hotkey '{hotkey_str}': unsupported Win32 hotkey chord")
                 return False
+            if sys.platform.startswith("linux"):
+                from input_manager import get_global_hotkey_dispatcher, parse_x11_hotkey
+                if parse_x11_hotkey(hotkey_str):
+                    hk_ids = get_global_hotkey_dispatcher().register(hotkey_str, _guarded)
+                    if hk_ids:
+                        self._hotkey_hooks.setdefault(plugin_id, []).append(hk_ids)
+                        return True
+                    return False
             return False
         except Exception as e:
             self._record_plugin_error(plugin_id, f"register_hotkey '{hotkey_str}': {e}")

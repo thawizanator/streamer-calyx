@@ -6,6 +6,8 @@ import traceback
 import platform
 import faulthandler
 
+from platform_utils import get_app_data_dir
+
 def is_beta_build() -> bool:
     try:
         from updater import CURRENT_VERSION
@@ -24,8 +26,7 @@ _current_log_date = None
 def get_logs_dir():
     global LOGS_DIR
     if not LOGS_DIR:
-        app_data = os.getenv("APPDATA") or os.path.expanduser("~")
-        LOGS_DIR = os.path.join(app_data, "StreamerCalyx", "logs")
+        LOGS_DIR = os.path.join(get_app_data_dir("StreamerCalyx", migrate_legacy=False), "logs")
         try:
             os.makedirs(LOGS_DIR, exist_ok=True)
         except Exception:
@@ -208,7 +209,7 @@ Thread: {thread_name or 'MainThread'}
                 try:
                     import json, theme_manager
                     pref = "system"
-                    cfg_path = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx", "config.json")
+                    cfg_path = os.path.join(get_app_data_dir("StreamerCalyx", migrate_legacy=False), "config.json")
                     if os.path.exists(cfg_path):
                         with open(cfg_path, "r", encoding="utf-8") as cf:
                             pref = json.load(cf).get("theme_preference", "system")

@@ -41,7 +41,7 @@
   {
     "id": "calyx.streamelements",
     "name": "StreamElements",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "author": "Streamer Calyx",
     "date": "2026-11-24",
     "signed": true,
@@ -76,5 +76,18 @@
     "icon": "💬",
     "permissions": ["chat_read", "chat_send", "broadcast_events", "network", "config_storage", "overlay_toast", "service_provider"],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.multichat.calyxplugin"
+  },
+  {
+    "id": "calyx.higher_lower",
+    "name": "Higher or Lower Card Game",
+    "version": "1.1.0",
+    "author": "ThaWizanator",
+    "date": "2026-12-06",
+    "signed": true,
+    "description": "Interactive viewer vs viewer (or viewer vs BOT) Higher or Lower card battle overlay for OBS/SLOBS with StreamElements & Streamlabs loyalty points wagering.",
+    "category": "PLUGINS",
+    "icon": "🃏",
+    "permissions": ["chat_read", "chat_send", "broadcast_events", "config_storage", "overlay_toast", "loyalty_read", "loyalty_write"],
+    "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.higher_lower.calyxplugin"
   }
 ]

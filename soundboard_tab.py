@@ -809,8 +809,9 @@ class SoundboardTab(QWidget):
 
     def _open_sounds_folder(self):
         try:
-            os.startfile(self.engine.sounds_dir)
-        except Exception as e:
+            from platform_utils import open_path_in_os
+            open_path_in_os(self.engine.sounds_dir)
+        except Exception:
             QMessageBox.information(self, "Sounds Directory", f"Audio directory:\n{self.engine.sounds_dir}")
 
     def _refresh_categories_filter(self):

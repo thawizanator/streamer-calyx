@@ -3,13 +3,19 @@ import os
 import time
 import json
 
+from platform_utils import (
+    get_app_data_dir,
+    is_pid_running,
+    open_path_in_os,
+    set_autostart,
+    is_autostart_enabled,
+)
+
 # Configure Multi-Monitor DPI scaling before Qt platform plugin initializes
 def get_initial_dpi_mode():
     try:
-        appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
-        cfg_path = os.path.join(appdata_root, "StreamerCalyx", "config.json")
-        if not os.path.exists(cfg_path):
-            cfg_path = os.path.join(appdata_root, "ThaWizanator_Overlay", "config.json")
+        app_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
+        cfg_path = os.path.join(app_dir, "config.json")
         if not os.path.exists(cfg_path):
             script_dir = os.path.dirname(os.path.abspath(__file__))
             cfg_path = os.path.join(script_dir, "config.json")
@@ -32,8 +38,8 @@ if sys.platform == "win32":
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         pass
-
-os.environ["QT_QPA_PLATFORM"] = "windows:dpiawareness=-1"
+    if "QT_QPA_PLATFORM" not in os.environ:
+        os.environ["QT_QPA_PLATFORM"] = "windows:dpiawareness=-1"
 
 # Import components from our other local workspace files
 from updater import CURRENT_VERSION, BUILD_COMMIT, get_build_commit, get_full_version_string, UpdateCheckWorker, DownloadWorker, apply_update_and_restart
@@ -63,21 +69,7 @@ from input_manager import InputManager
 from auto_clip_engine import AutoClipEngine
 
 def get_app_directory():
-    if sys.platform == "win32":
-        appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
-    else:
-        appdata_root = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    new_dir = os.path.join(appdata_root, "StreamerCalyx")
-    old_dir = os.path.join(appdata_root, "ThaWizanator_Overlay")
-    if not os.path.exists(new_dir) and os.path.exists(old_dir):
-        try:
-            import shutil
-            shutil.copytree(old_dir, new_dir)
-        except Exception:
-            pass
-    if not os.path.exists(new_dir): 
-        os.makedirs(new_dir, exist_ok=True)
-    return new_dir
+    return get_app_data_dir("StreamerCalyx", migrate_legacy=True)
 
 APP_DIR = get_app_directory()
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -94,30 +86,28 @@ def obfuscate(data_str, key=140):
     if not data_str: return ""
     return "".join(chr(ord(c) ^ key) for c in data_str)
 
-def is_pid_running(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        import ctypes
-        kernel32 = ctypes.windll.kernel32
-        SYNCHRONIZE = 0x00100000
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        handle = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-        if not handle:
-            return False
-        exit_code = ctypes.c_ulong()
-        is_running = False
-        if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-            STILL_ACTIVE = 259
-            is_running = (exit_code.value == STILL_ACTIVE)
-        kernel32.CloseHandle(handle)
-        return is_running
-    except Exception:
-        return False
-
 def check_single_instance():
     global lock_file_handle
     try:
+        if sys.platform != "win32":
+            # Advisory fcntl lock + PID check on Linux/POSIX
+            try:
+                import fcntl
+                fh = open(LOCK_FILE, "a+")
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    fh.close()
+                    return False
+                fh.seek(0)
+                fh.truncate()
+                fh.write(str(os.getpid()))
+                fh.flush()
+                lock_file_handle = fh
+                return True
+            except ImportError:
+                pass
+
         if os.path.exists(LOCK_FILE):
             # Check if previous PID recorded in lock file is still running
             try:
@@ -140,61 +130,12 @@ def check_single_instance():
         return False
 
 def set_autostart_registry(enable: bool) -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        import winreg
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Run",
-            0,
-            winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE
-        )
-        app_name = "StreamerCalyx"
-        # Always clean up legacy registry value if present
-        try:
-            winreg.DeleteValue(key, "HotKeyOverlayAlert")
-        except FileNotFoundError:
-            pass
-
-        if enable:
-            if getattr(sys, "frozen", False):
-                exe_path = f'"{sys.executable}"'
-            else:
-                exe_path = f'"{sys.executable}" "{os.path.abspath(sys.argv[0])}"'
-            winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, exe_path)
-            log_debug("SYSTEM", f"Set Windows startup registry key to: {exe_path}")
-        else:
-            try:
-                winreg.DeleteValue(key, app_name)
-                log_debug("SYSTEM", "Removed Windows startup registry key")
-            except FileNotFoundError:
-                pass
-        winreg.CloseKey(key)
-        return True
-    except Exception as e:
-        log_debug("SYSTEM", f"Error updating Windows autostart registry: {e}")
-        return False
+    ok = set_autostart(enable, "StreamerCalyx", script_path=sys.argv[0] if sys.argv else __file__)
+    log_debug("SYSTEM", f"Autostart {'enabled' if enable else 'disabled'} ({'OK' if ok else 'FAILED'})")
+    return ok
 
 def is_autostart_registry_enabled() -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        import winreg
-        key = winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\Microsoft\Windows\CurrentVersion\Run",
-            0,
-            winreg.KEY_QUERY_VALUE
-        )
-        try:
-            val, _ = winreg.QueryValueEx(key, "StreamerCalyx")
-        except FileNotFoundError:
-            val, _ = winreg.QueryValueEx(key, "HotKeyOverlayAlert")
-        winreg.CloseKey(key)
-        return bool(val)
-    except Exception:
-        return False
+    return is_autostart_enabled("StreamerCalyx")
 
 class HotkeySignaler(QObject):
     trigger = pyqtSignal(int)
@@ -1222,7 +1163,7 @@ class RedBorderOverlay(QMainWindow):
             if not os.path.exists(DEBUG_LOG_FILE):
                 with open(DEBUG_LOG_FILE, "w", encoding="utf-8") as f:
                     f.write(f"=== Streamer Calyx Debug Log ({get_full_version_string()}) ===\n")
-            os.startfile(DEBUG_LOG_FILE)
+            open_path_in_os(DEBUG_LOG_FILE)
             log_debug("SYSTEM", "Opened debug.txt in default viewer")
         except Exception as e:
             print(f"Error opening debug log: {e}")
@@ -1235,7 +1176,7 @@ class RedBorderOverlay(QMainWindow):
                 if not os.path.exists(p):
                     with open(p, "w", encoding="utf-8") as f:
                         f.write("=== Streamer Calyx Crash Log ===\nNo crashes recorded.\n")
-                os.startfile(p)
+                open_path_in_os(p)
                 log_debug("SYSTEM", "Opened crash_log.txt in default viewer")
         except Exception as e:
             print(f"Error opening crash log: {e}")

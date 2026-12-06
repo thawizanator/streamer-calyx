@@ -315,6 +315,7 @@ class ClipPreviewWidget(QWidget):
     def _open_external(self):
         if self._current_path and os.path.exists(self._current_path):
             try:
-                os.startfile(self._current_path)
+                from platform_utils import open_path_in_os
+                open_path_in_os(self._current_path)
             except Exception as e:
                 log_debug("CLIPVAULT", f"Error opening clip externally: {e}")

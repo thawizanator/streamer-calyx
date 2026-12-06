@@ -1,15 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+import sys
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files
 
-datas = [
-    ('icon.ico', '.'),
-    ('icon.png', '.'),
-    ('splash-image.png', '.'),
-    ('context_help.json', '.'),
-] + ([('build_meta.json', '.')] if os.path.exists('build_meta.json') else []) + collect_data_files('aiortc')
+datas = (
+    ([('icon.ico', '.')] if os.path.exists('icon.ico') else [])
+    + [
+        ('icon.png', '.'),
+        ('splash-image.png', '.'),
+        ('context_help.json', '.'),
+    ]
+    + ([('config.example.json', '.')] if os.path.exists('config.example.json') else [])
+    + ([('plugins', 'plugins')] if os.path.isdir('plugins') else [])
+    + ([('build_meta.json', '.')] if os.path.exists('build_meta.json') else [])
+    + collect_data_files('aiortc')
+)
 
 hidden_imports = [
+    'platform_utils',
     'PyQt6.QtGui',
     'PyQt6.QtWebSockets',
     'splash_screen',
@@ -123,11 +131,19 @@ def is_excluded_binary(bin_tuple):
     name = os.path.basename(bin_tuple[0]).lower()
     return name in EXCLUDED_DLLS
 
-a.binaries = [b for b in a.binaries if not is_excluded_binary(b)]
+if sys.platform == 'win32':
+    a.binaries = [b for b in a.binaries if not is_excluded_binary(b)]
 
 pyz = PYZ(a.pure)
 
-# 1. Onedir target for NSIS Installer (sub-second launch from unpacked directory)
+_exe_kwargs = {
+    'version': 'version_info.txt',
+    'icon': ['icon.ico'],
+} if sys.platform == 'win32' else {
+    'icon': ['icon.png'],
+}
+
+# 1. Onedir target for Windows NSIS Installer & Linux Fedora tarball (sub-second launch)
 exe_app = EXE(
     pyz,
     a.scripts,
@@ -141,8 +157,7 @@ exe_app = EXE(
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
-    version='version_info.txt',
-    icon=['icon.ico'],
+    **_exe_kwargs,
 )
 
 coll = COLLECT(
@@ -154,7 +169,7 @@ coll = COLLECT(
     name='StreamerCalyx_app',
 )
 
-# 2. Onefile target for Local Dev Portable (.exe) — discontinued for public/GitHub releases
+# 2. Onefile target for Local Dev Portable — discontinued for public/GitHub releases
 if os.environ.get("CALYX_BUILD_PORTABLE", "").strip() == "1":
     exe_portable = EXE(
         pyz,
@@ -170,6 +185,5 @@ if os.environ.get("CALYX_BUILD_PORTABLE", "").strip() == "1":
         console=False,
         disable_windowed_traceback=False,
         argv_emulation=False,
-        version='version_info.txt',
-        icon=['icon.ico'],
+        **_exe_kwargs,
     )

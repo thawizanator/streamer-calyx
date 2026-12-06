@@ -2,8 +2,9 @@ import os
 import sys
 import random
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from platform_utils import get_app_data_dir
 
-APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx")
+APP_DIR = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
 DEFAULT_CYCLER_FILE = os.path.join(APP_DIR, "obs_text_cycler.txt")
 
 SAMPLE_TRIVIA = [

@@ -151,14 +151,23 @@ class AboutTab(QWidget):
         grid = QGridLayout()
         grid.setSpacing(6)
 
+        from platform_utils import get_app_data_display_path, get_linux_distro_info, get_linux_session_type, is_linux, is_windows
+        os_desc = f"{platform.platform()}"
+        if is_linux():
+            os_desc = f"{get_linux_distro_info()} ({get_linux_session_type()})"
+        sig_label = (
+            "<span style='color: #22c55e;'><b>✓ Authenticode SHA-256</b></span>"
+            if is_windows()
+            else "<span style='color: #38bdf8;'><b>Native Linux Desktop Build</b></span>"
+        )
         specs_items = [
             ("Application Version:", f"<b>v{CURRENT_VERSION}</b>", "Current installed release version."),
             ("Git Commit Hash:", f"<code>{get_build_commit()}</code>", "Git commit hash of this build."),
             ("Update Channel:", f"<b>{getattr(self.main_win.overlay, 'update_channel', 'stable').capitalize()}</b>", "Active release discovery channel."),
-            ("Code Signature:", "<span style='color: #22c55e;'><b>✓ DigiCert Authenticode EV (SHA-256)</b></span>", "Hardware cryptographic EV token signature verified with RFC 3161 timestamps."),
+            ("Code Signature:", sig_label, "Release packaging & signature verification."),
             ("Python Runtime:", f"{platform.python_version()} ({platform.architecture()[0]})", "Active Python runtime environment."),
-            ("Operating System:", f"{platform.platform()}", "Host Windows OS version."),
-            ("AppData Location:", f"<code>%APPDATA%\\StreamerCalyx</code>", "Local user configuration and log directory.")
+            ("Operating System:", os_desc, "Host OS & desktop session."),
+            ("Config Location:", f"<code>{get_app_data_display_path()}</code>", "Local user configuration and log directory.")
         ]
 
         for row, (label, val_html, tooltip) in enumerate(specs_items):

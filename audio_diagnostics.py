@@ -23,8 +23,9 @@ from PyQt6.QtMultimedia import QMediaDevices, QAudioSource, QAudioDevice, QAudio
 from updater import CURRENT_VERSION, get_build_commit, get_full_version_string
 from debug_logger import log_debug
 import theme_manager
+from platform_utils import get_app_data_dir
 
-APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx")
+APP_DIR = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
 
 
 class DiagSegmentedBar(QWidget):

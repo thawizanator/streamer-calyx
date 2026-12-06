@@ -3,8 +3,9 @@ import sys
 import time
 import datetime
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal, QDateTime
+from platform_utils import get_app_data_dir
 
-APP_DIR = os.path.join(os.environ.get("APPDATA", ""), "StreamerCalyx")
+APP_DIR = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
 DEFAULT_OBS_FILE = os.path.join(APP_DIR, "obs_timer.txt")
 
 class ChronosMode:

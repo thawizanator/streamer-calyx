@@ -562,7 +562,8 @@ class MainTab(QWidget):
                 with open(logger.txt_path, "w", encoding="utf-8") as f:
                     f.write("# Streamer Calyx - Offline Production Moments Log\n")
             try:
-                os.startfile(logger.txt_path)
+                from platform_utils import open_path_in_os
+                open_path_in_os(logger.txt_path)
             except Exception:
                 pass
 
@@ -1856,12 +1857,13 @@ class SystemTab(QWidget):
             self.main_win.overlay.open_crash_log()
 
     def open_appdata_folder(self):
+        from platform_utils import open_path_in_os
         try:
             from main import APP_DIR
-            os.startfile(APP_DIR)
+            open_path_in_os(APP_DIR)
         except Exception:
             try:
-                os.startfile(os.path.dirname(os.path.abspath(__file__)))
+                open_path_in_os(os.path.dirname(os.path.abspath(__file__)))
             except Exception:
                 pass
 

@@ -74,9 +74,10 @@ def load_context_help_db() -> dict:
     else:
         candidate_paths.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "context_help.json"))
 
-    appdata = os.environ.get("APPDATA", "")
-    if appdata:
-        candidate_paths.append(os.path.join(appdata, "StreamerCalyx", "context_help.json"))
+    from platform_utils import get_app_data_dir
+    candidate_user_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
+    if candidate_user_dir:
+        candidate_paths.append(os.path.join(candidate_user_dir, "context_help.json"))
 
     for path in candidate_paths:
         if os.path.exists(path):

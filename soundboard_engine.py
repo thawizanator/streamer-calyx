@@ -12,13 +12,10 @@ from typing import List, Dict, Optional
 from PyQt6.QtCore import QObject, pyqtSignal, QUrl, Qt, QThread
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice
 from debug_logger import log_debug
+from platform_utils import get_app_data_dir
 
 # Directory configuration matching Streamer Calyx conventions
-if sys.platform == "win32":
-    _CFG_ROOT = os.environ.get("APPDATA") or os.path.expanduser("~")
-else:
-    _CFG_ROOT = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-APP_DIR = os.path.join(_CFG_ROOT, "StreamerCalyx")
+APP_DIR = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
 LOCAL_DIR = os.path.dirname(os.path.abspath(__file__))
 
 def get_app_dir() -> str:
@@ -474,16 +471,16 @@ class SoundboardEngine(QObject):
         return False
 
     def sync_keyboard_hooks(self):
-        """Registers global OS-wide hotkeys for clips via Win32 RegisterHotKey (no WH_KEYBOARD_LL hook)."""
+        """Registers global OS-wide hotkeys for clips via Win32 RegisterHotKey or Linux X11 XGrabKey."""
         self.unbind_keyboard_hooks()
-        from input_manager import get_global_hotkey_dispatcher, parse_win32_hotkey
+        from input_manager import get_global_hotkey_dispatcher, parse_win32_hotkey, parse_x11_hotkey
         dispatcher = get_global_hotkey_dispatcher()
 
         for clip in self.clips:
             if not clip.hotkey:
                 continue
             hk = clip.hotkey.strip().lower()
-            if sys.platform == "win32" and parse_win32_hotkey(hk):
+            if (sys.platform == "win32" and parse_win32_hotkey(hk)) or (sys.platform.startswith("linux") and parse_x11_hotkey(hk)):
                 hk_ids = dispatcher.register(hk, lambda cid=clip.id: self._req_toggle.emit(cid))
                 if hk_ids:
                     self._bound_hotkeys[clip.id] = hk_ids

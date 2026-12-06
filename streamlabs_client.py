@@ -194,6 +194,9 @@ class StreamlabsClient(QObject):
             return True
         elif self._mode == "remote":
             return self._connect_websocket()
+        if sys.platform != "win32":
+            # Windows named pipes (\\.\pipe\slobs) do not exist on Linux; fall back cleanly to local WebSocket
+            return self._connect_websocket()
         return self._connect_named_pipe()
 
     def disconnect_client(self):

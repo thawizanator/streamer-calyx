@@ -258,9 +258,10 @@ class BetaTelemetryDialog(QDialog):
             self.btn_continue.setEnabled(checked)
 
     def _open_logs(self):
+        from platform_utils import open_path_in_os
         ldir = get_logs_dir()
         if os.path.exists(ldir):
-            os.startfile(ldir)
+            open_path_in_os(ldir)
 
     def _on_continue(self):
         if self.overlay and hasattr(self.overlay, "beta_telemetry_acknowledged"):

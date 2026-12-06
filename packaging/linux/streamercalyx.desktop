@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Streamer Calyx
+GenericName=Broadcast Companion & Stream Director
+Comment=Cross-platform hotkey monitor overlay, Soundboard, Auto-Clip DSP, and Stream Director
+Exec=streamercalyx
+Icon=streamercalyx
+Terminal=false
+Categories=AudioVideo;Video;Utility;
+StartupNotify=true
+StartupWMClass=StreamerCalyx

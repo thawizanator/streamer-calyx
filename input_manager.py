@@ -8,8 +8,14 @@ import sys
 import os
 import time
 import json
+import struct
+import threading
 import ctypes
-from ctypes import wintypes, WINFUNCTYPE
+if sys.platform == "win32":
+    from ctypes import wintypes, WINFUNCTYPE
+else:
+    wintypes = None
+    WINFUNCTYPE = None
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, QTimer, QCoreApplication, QAbstractNativeEventFilter
 from debug_logger import log_debug
 
@@ -46,19 +52,19 @@ if sys.platform == "win32":
 
 class XINPUT_GAMEPAD(ctypes.Structure):
     _fields_ = [
-        ('wButtons', wintypes.WORD),
-        ('bLeftTrigger', wintypes.BYTE),
-        ('bRightTrigger', wintypes.BYTE),
-        ('sThumbLX', wintypes.SHORT),
-        ('sThumbLY', wintypes.SHORT),
-        ('sThumbRX', wintypes.SHORT),
-        ('sThumbRY', wintypes.SHORT),
+        ('wButtons', ctypes.c_ushort),
+        ('bLeftTrigger', ctypes.c_ubyte),
+        ('bRightTrigger', ctypes.c_ubyte),
+        ('sThumbLX', ctypes.c_short),
+        ('sThumbLY', ctypes.c_short),
+        ('sThumbRX', ctypes.c_short),
+        ('sThumbRY', ctypes.c_short),
     ]
 
 
 class XINPUT_STATE(ctypes.Structure):
     _fields_ = [
-        ('dwPacketNumber', wintypes.DWORD),
+        ('dwPacketNumber', ctypes.c_uint32),
         ('Gamepad', XINPUT_GAMEPAD),
     ]
 
@@ -298,7 +304,7 @@ class Win32GlobalHotkeyDispatcher(QAbstractNativeEventFilter):
 
     def nativeEventFilter(self, eventType, message):
         try:
-            if eventType == b"windows_generic_MSG":
+            if eventType == b"windows_generic_MSG" and wintypes is not None:
                 msg = wintypes.MSG.from_address(int(message))
                 if msg.message == WM_HOTKEY:
                     cb = self._callbacks.get(int(msg.wParam))
@@ -313,10 +319,282 @@ class Win32GlobalHotkeyDispatcher(QAbstractNativeEventFilter):
 _GLOBAL_HOTKEY_DISPATCHER = None
 
 
-def get_global_hotkey_dispatcher() -> Win32GlobalHotkeyDispatcher:
+_X11_MOD_MAP = {
+    "ctrl": 0x0004,        # ControlMask
+    "control": 0x0004,
+    "left ctrl": 0x0004,
+    "right ctrl": 0x0004,
+    "shift": 0x0001,       # ShiftMask
+    "left shift": 0x0001,
+    "right shift": 0x0001,
+    "alt": 0x0008,         # Mod1Mask
+    "left alt": 0x0008,
+    "right alt": 0x0008,
+    "win": 0x0040,         # Mod4Mask (Super)
+    "windows": 0x0040,
+    "meta": 0x0040,
+    "super": 0x0040,
+}
+
+_X11_KEYSYM_MAP = {
+    "space": [0x0020],
+    "enter": [0xFF0D],
+    "return": [0xFF0D],
+    "tab": [0xFF09],
+    "esc": [0xFF1B],
+    "escape": [0xFF1B],
+    "backspace": [0xFF08],
+    "delete": [0xFFFF],
+    "del": [0xFFFF],
+    "insert": [0xFF63],
+    "ins": [0xFF63],
+    "home": [0xFF50],
+    "end": [0xFF57],
+    "page up": [0xFF55],
+    "pageup": [0xFF55],
+    "page down": [0xFF56],
+    "pagedown": [0xFF56],
+    "up": [0xFF52],
+    "down": [0xFF54],
+    "left": [0xFF51],
+    "right": [0xFF53],
+    "caps lock": [0xFFE5],
+    "capslock": [0xFFE5],
+    "num lock": [0xFF7F],
+    "numlock": [0xFF7F],
+    "scroll lock": [0xFF14],
+    "scrolllock": [0xFF14],
+    "pause": [0xFF13],
+    "print screen": [0xFF61],
+    "printscreen": [0xFF61],
+    "add": [0xFFAB, 0x002B],       # XK_KP_Add, XK_plus
+    "plus": [0x002B, 0xFFAB],
+    "=": [0x003D],
+    "equal": [0x003D],
+    "subtract": [0x002D, 0xFFAD],  # XK_minus, XK_KP_Subtract
+    "minus": [0x002D, 0xFFAD],
+    "-": [0x002D, 0xFFAD],
+    "multiply": [0xFFAA],
+    "*": [0x002A, 0xFFAA],
+    "divide": [0x002F, 0xFFAF],    # XK_slash, XK_KP_Divide
+    "/": [0x002F, 0xFFAF],
+    "slash": [0x002F],
+    ",": [0x002C],
+    "comma": [0x002C],
+    ".": [0x002E],
+    "period": [0x002E],
+    "decimal": [0xFFAE],
+    ";": [0x003B],
+    "semicolon": [0x003B],
+    "'": [0x0027],
+    "apostrophe": [0x0027],
+    "[": [0x005B],
+    "]": [0x005D],
+    "\\": [0x005C],
+    "backslash": [0x005C],
+    "`": [0x0060],
+    "grave": [0x0060],
+    "volume up": [0x1008FF13],
+    "volume down": [0x1008FF11],
+    "volume mute": [0x1008FF12],
+    "play/pause media": [0x1008FF14],
+    "play/pause": [0x1008FF14],
+    "next track": [0x1008FF17],
+    "previous track": [0x1008FF16],
+    "stop media": [0x1008FF15],
+}
+for _xch in "abcdefghijklmnopqrstuvwxyz":
+    _X11_KEYSYM_MAP[_xch] = [ord(_xch)]
+for _xd in "0123456789":
+    _X11_KEYSYM_MAP[_xd] = [ord(_xd)]
+    _X11_KEYSYM_MAP[f"numpad{_xd}"] = [0xFFB0 + int(_xd)]
+    _X11_KEYSYM_MAP[f"num {_xd}"] = [0xFFB0 + int(_xd)]
+for _xfn in range(1, 25):
+    _X11_KEYSYM_MAP[f"f{_xfn}"] = [0xFFBE + (_xfn - 1)]
+
+
+def parse_x11_hotkey(hotkey_str: str):
+    """
+    Parses a hotkey string (e.g. 'ctrl+add', 'ctrl+shift+/') into
+    (x11_modifier_mask, [keysym, ...]) for Linux X11 XGrabKey.
+    """
+    if not hotkey_str or not isinstance(hotkey_str, str):
+        return None
+    raw = hotkey_str.strip().lower()
+    if not raw or raw in {"not set", "set hotkey...", "press key...", "press key(s)..."}:
+        return None
+    if raw.endswith("++"):
+        raw = raw[:-1] + "plus"
+    parts = [p.strip() for p in raw.split("+") if p.strip()]
+    if not parts:
+        return None
+    mods = 0
+    keys = []
+    for part in parts:
+        if part in _X11_MOD_MAP:
+            mods |= _X11_MOD_MAP[part]
+        else:
+            keys.append(part)
+    if len(keys) != 1:
+        return None
+    ksyms = _X11_KEYSYM_MAP.get(keys[0])
+    if not ksyms:
+        return None
+    return mods, list(dict.fromkeys(ksyms))
+
+
+class X11GlobalHotkeyDispatcher(QObject):
+    """
+    Linux X11 global hotkey dispatcher via libX11.so.6 (XGrabKey / XNextEvent).
+    Works on Fedora X11 and XWayland without root privileges or keyboard hooks.
+    """
+
+    _triggered_signal = pyqtSignal(int)
+
+    def __init__(self):
+        super().__init__()
+        self._x11 = None
+        self._display = None
+        self._root = None
+        self._next_id = 1
+        self._callbacks = {}  # id -> callback
+        self._grabs = {}      # id -> list of (keycode, mod_mask)
+        self._combo_map = {}  # (keycode, base_mod_mask) -> id
+        self._lock = threading.Lock()
+        self._running = False
+        self._thread = None
+        self._triggered_signal.connect(self._on_qt_triggered)
+
+    def _init_x11(self) -> bool:
+        if self._display is not None:
+            return True
+        if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+            return False
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XInitThreads()
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+            disp = x11.XOpenDisplay(None)
+            if not disp:
+                return False
+            x11.XDefaultRootWindow.restype = ctypes.c_ulong
+            x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+            x11.XKeysymToKeycode.restype = ctypes.c_uint
+            x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            x11.XGrabKey.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ]
+            x11.XUngrabKey.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong]
+            x11.XPending.restype = ctypes.c_int
+            x11.XPending.argtypes = [ctypes.c_void_p]
+            x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            x11.XFlush.argtypes = [ctypes.c_void_p]
+            self._x11 = x11
+            self._display = disp
+            self._root = x11.XDefaultRootWindow(disp)
+            self._running = True
+            self._thread = threading.Thread(target=self._event_loop, daemon=True, name="X11HotkeyThread")
+            self._thread.start()
+            return True
+        except Exception:
+            return False
+
+    def register(self, hotkey_str: str, callback) -> list:
+        parsed = parse_x11_hotkey(hotkey_str)
+        if not parsed or not self._init_x11():
+            return []
+        mods, ksyms = parsed
+        ids = []
+        # Ignore NumLock (Mod2 = 0x10) and CapsLock (Lock = 0x02)
+        ignore_masks = (0x00, 0x10, 0x02, 0x12)
+        with self._lock:
+            for ksym in ksyms:
+                keycode = int(self._x11.XKeysymToKeycode(self._display, int(ksym)))
+                if keycode == 0:
+                    continue
+                hk_id = self._next_id
+                self._next_id += 1
+                grabbed = []
+                for ign in ignore_masks:
+                    self._x11.XGrabKey(self._display, keycode, mods | ign, self._root, 0, 1, 1)
+                    grabbed.append((keycode, mods | ign))
+                self._x11.XFlush(self._display)
+                self._callbacks[hk_id] = callback
+                self._grabs[hk_id] = grabbed
+                self._combo_map[(keycode, mods)] = hk_id
+                ids.append(hk_id)
+        return ids
+
+    def unregister(self, hk_ids) -> None:
+        if not hk_ids or not self._x11 or not self._display:
+            return
+        with self._lock:
+            for hk_id in list(hk_ids):
+                self._callbacks.pop(hk_id, None)
+                grab_list = self._grabs.pop(hk_id, [])
+                for keycode, mod_mask in grab_list:
+                    try:
+                        self._x11.XUngrabKey(self._display, keycode, mod_mask, self._root)
+                    except Exception:
+                        pass
+                for k, v in list(self._combo_map.items()):
+                    if v == hk_id:
+                        self._combo_map.pop(k, None)
+            try:
+                self._x11.XFlush(self._display)
+            except Exception:
+                pass
+
+    def _event_loop(self):
+        # XEvent buffer (192 bytes covers union XEvent on 64-bit Linux)
+        buf = (ctypes.c_ubyte * 192)()
+        while self._running and self._display and self._x11:
+            try:
+                if self._x11.XPending(self._display) > 0:
+                    self._x11.XNextEvent(self._display, ctypes.byref(buf))
+                    ev_type = ctypes.c_int.from_buffer(buf, 0).value
+                    if ev_type == 2:  # KeyPress
+                        # On 64-bit Xlib XKeyEvent: state is at offset 80 (uint), keycode at offset 84 (uint)
+                        state = ctypes.c_uint.from_buffer(buf, 80).value
+                        keycode = ctypes.c_uint.from_buffer(buf, 84).value
+                        clean_state = state & (0x01 | 0x04 | 0x08 | 0x40)
+                        with self._lock:
+                            hk_id = self._combo_map.get((int(keycode), int(clean_state)))
+                        if hk_id is not None:
+                            self._triggered_signal.emit(hk_id)
+                    continue
+            except Exception:
+                pass
+            time.sleep(0.015)
+
+    def _on_qt_triggered(self, hk_id: int):
+        cb = self._callbacks.get(hk_id)
+        if cb:
+            cb()
+
+
+def get_hotkey_backend_info() -> str:
+    if sys.platform == "win32":
+        return "Windows Native RegisterHotKey (WM_HOTKEY)"
+    if sys.platform.startswith("linux"):
+        stype = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
+        if stype == "wayland" and not os.environ.get("DISPLAY"):
+            return "Linux Wayland (XWayland/X11 DISPLAY not present for XGrabKey)"
+        if os.environ.get("DISPLAY"):
+            return f"Linux X11 Native XGrabKey ({stype or 'x11'})"
+        return "Linux (no active graphical display)"
+    return "Generic"
+
+
+def get_global_hotkey_dispatcher():
     global _GLOBAL_HOTKEY_DISPATCHER
     if _GLOBAL_HOTKEY_DISPATCHER is None:
-        _GLOBAL_HOTKEY_DISPATCHER = Win32GlobalHotkeyDispatcher()
+        if sys.platform == "win32":
+            _GLOBAL_HOTKEY_DISPATCHER = Win32GlobalHotkeyDispatcher()
+        else:
+            _GLOBAL_HOTKEY_DISPATCHER = X11GlobalHotkeyDispatcher()
     return _GLOBAL_HOTKEY_DISPATCHER
 
 
@@ -388,6 +666,11 @@ class PeripheralWorker(QThread):
         self._hud_tick = 0
         self._has_mouse_bindings = False
 
+        # Linux /dev/input/js* joystick state (slot -> fd, pressed_set, lt, rt)
+        self._linux_js_fds = {}
+        self._linux_js_buttons = {}
+        self._linux_js_triggers = {}
+
     def update_bindings(self, bindings):
         """Thread-safe update of active bindings."""
         bmap = dict(bindings)
@@ -407,12 +690,129 @@ class PeripheralWorker(QThread):
 
     def stop(self):
         self._running = False
+        for fd in list(getattr(self, "_linux_js_fds", {}).values()):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+        if hasattr(self, "_linux_js_fds"):
+            self._linux_js_fds.clear()
+
+    def _poll_linux_gamepads(self, now):
+        """Non-blocking Linux kernel Joystick API (/dev/input/js0..3) polling for Fedora."""
+        _JS_BTN_MAP = {
+            0: "A", 1: "B", 2: "X", 3: "Y",
+            4: "LB", 5: "RB", 6: "Back", 7: "Start",
+            8: "Guide", 9: "LS Click", 10: "RS Click",
+        }
+        for slot in range(4):
+            dev_path = f"/dev/input/js{slot}"
+            fd = self._linux_js_fds.get(slot)
+            if fd is None:
+                if os.path.exists(dev_path):
+                    try:
+                        fd = os.open(dev_path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+                        self._linux_js_fds[slot] = fd
+                        self._linux_js_buttons.setdefault(slot, set())
+                        self._linux_js_triggers.setdefault(slot, [0, 0])
+                    except Exception:
+                        fd = None
+            if fd is None:
+                hud_sig = (False, (), False, False)
+                if self._last_hud_state.get(slot) != hud_sig:
+                    self._last_hud_state[slot] = hud_sig
+                    self.gamepad_status_signal.emit(slot, False, [], 0, 0)
+                    self._last_gamepad_state[slot] = ""
+                continue
+
+            btns = self._linux_js_buttons.setdefault(slot, set())
+            trigs = self._linux_js_triggers.setdefault(slot, [0, 0])
+            disconnected = False
+            while True:
+                try:
+                    raw = os.read(fd, 8)
+                    if len(raw) < 8:
+                        break
+                    _, val, ev_type, num = struct.unpack("IhBB", raw)
+                    base_type = ev_type & ~0x80
+                    if base_type == 1:  # JS_EVENT_BUTTON
+                        bname = _JS_BTN_MAP.get(num)
+                        if bname:
+                            if val:
+                                btns.add(bname)
+                            else:
+                                btns.discard(bname)
+                    elif base_type == 2:  # JS_EVENT_AXIS
+                        if num == 2:  # LT (-32767..32767 -> 0..255)
+                            trigs[0] = max(0, min(255, int((val + 32767) * 255 / 65534)))
+                        elif num == 5:  # RT
+                            trigs[1] = max(0, min(255, int((val + 32767) * 255 / 65534)))
+                        elif num == 6:  # D-Pad X
+                            btns.discard("D-Pad Left")
+                            btns.discard("D-Pad Right")
+                            if val < -16000:
+                                btns.add("D-Pad Left")
+                            elif val > 16000:
+                                btns.add("D-Pad Right")
+                        elif num == 7:  # D-Pad Y
+                            btns.discard("D-Pad Up")
+                            btns.discard("D-Pad Down")
+                            if val < -16000:
+                                btns.add("D-Pad Up")
+                            elif val > 16000:
+                                btns.add("D-Pad Down")
+                except BlockingIOError:
+                    break
+                except OSError:
+                    disconnected = True
+                    break
+
+            if disconnected:
+                try:
+                    os.close(fd)
+                except Exception:
+                    pass
+                self._linux_js_fds.pop(slot, None)
+                self._linux_js_buttons.pop(slot, None)
+                self._linux_js_triggers.pop(slot, None)
+                continue
+
+            pressed = list(btns)
+            lt, rt = trigs[0], trigs[1]
+            if lt > 60:
+                pressed.append("LT")
+            if rt > 60:
+                pressed.append("RT")
+
+            hud_sig = (True, tuple(sorted(pressed)), lt > 60, rt > 60)
+            if self._last_hud_state.get(slot) != hud_sig or (self._hud_tick % 60 == 0):
+                self._last_hud_state[slot] = hud_sig
+                self.gamepad_status_signal.emit(slot, True, pressed, lt, rt)
+
+            if self.recording_mode:
+                if pressed:
+                    if not self._rec_gamepad_active.get(slot, False):
+                        self._rec_gamepad_accum[slot] = set(pressed)
+                        self._rec_gamepad_active[slot] = True
+                        self._last_emitted_rec_chord = ""
+                    else:
+                        self._rec_gamepad_accum[slot].update(pressed)
+                    chord = normalize_chord(self._rec_gamepad_accum[slot])
+                    if chord and chord != self._last_emitted_rec_chord:
+                        self._last_emitted_rec_chord = chord
+                        self.raw_input_captured_signal.emit("gamepad", chord)
+                else:
+                    self._rec_gamepad_active[slot] = False
+            else:
+                chord = normalize_chord(pressed)
+                self._process_gamepad_inputs(slot, chord, now)
 
     def run(self):
         while self._running:
             now = time.time()
             
-            # 1. POLL XINPUT GAMEPAD (Slots 0 to 3)
+            # 1. POLL GAMEPADS (Windows XInput or Linux /dev/input/js*)
             if _xinput_get_state:
                 for slot in range(4):
                     state = XINPUT_STATE()
@@ -464,6 +864,8 @@ class PeripheralWorker(QThread):
                             self._last_hud_state[slot] = hud_sig
                             self.gamepad_status_signal.emit(slot, False, [], 0, 0)
                             self._last_gamepad_state[slot] = ""
+            elif sys.platform.startswith("linux"):
+                self._poll_linux_gamepads(now)
             
             # 2. POLL MOUSE BUTTONS ONLY WHEN MOUSE BINDINGS OR RECORDING MODE ACTIVE
             # (Avoids unnecessary continuous GetAsyncKeyState polling when no mouse shortcuts exist)
@@ -921,8 +1323,9 @@ class InputManager(QObject):
 
     def _sync_keyboard_hooks(self):
         """
-        Registers global keyboard shortcuts via Win32 RegisterHotKey (no WH_KEYBOARD_LL
-        keylogger hook) without importing the `keyboard` hook library.
+        Registers global keyboard shortcuts via native OS APIs:
+          - Windows: Win32 RegisterHotKey (no WH_KEYBOARD_LL keylogger hook)
+          - Linux:   X11 XGrabKey via libX11.so.6
         """
         self.unbind_all_keyboard()
         dispatcher = get_global_hotkey_dispatcher()
@@ -944,10 +1347,20 @@ class InputManager(QObject):
                     log_debug("INPUT", f"Registered native Win32 RegisterHotKey: action='{action_id}', key='{k_str}', ids={hk_ids}")
                 else:
                     log_debug("INPUT_ERR", f"RegisterHotKey declined '{k_str}' for {action_id} (likely bound by another app)")
+            elif sys.platform.startswith("linux") and parse_x11_hotkey(k_str):
+                def make_linux_cb(aid=action_id, key_name=k_str):
+                    return lambda: self._on_keyboard_triggered(aid, key_name)
+
+                hk_ids = dispatcher.register(k_str, make_linux_cb(action_id, k_str))
+                if hk_ids:
+                    self.bound_keyboard_hooks[action_id] = hk_ids
+                    log_debug("INPUT", f"Registered Linux X11 XGrabKey: action='{action_id}', key='{k_str}', ids={hk_ids}")
+                else:
+                    log_debug("INPUT", f"Linux XGrabKey skipped/unavailable for '{k_str}' ({get_hotkey_backend_info()})")
             elif sys.platform == "win32":
                 log_debug("INPUT_ERR", f"Unsupported Win32 hotkey chord '{k_str}' for {action_id} (skipped to avoid WH_KEYBOARD_LL hook)")
             else:
-                log_debug("INPUT", f"Deferred non-Windows global hotkey '{k_str}' for {action_id}")
+                log_debug("INPUT", f"Unsupported global hotkey chord '{k_str}' on {sys.platform}")
 
     def _on_keyboard_triggered(self, action_id, key_name):
         now = time.time()
