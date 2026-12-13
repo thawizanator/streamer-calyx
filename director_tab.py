@@ -30,6 +30,17 @@ def obfuscate_str(data_str: str, key: int = 140) -> str:
         return ""
     return "".join(chr(ord(c) ^ key) for c in data_str)
 
+def resolve_director_api_key(director_settings: Optional[dict]) -> str:
+    """Resolves the Streamlabs API token from director_settings (plaintext or XOR-obfuscated)."""
+    ds = director_settings or {}
+    plain = str(ds.get("api_key", "") or "").strip()
+    if plain:
+        return plain
+    obf = ds.get("api_key_obf", "") or ""
+    if obf:
+        return obfuscate_str(str(obf)).strip()
+    return ""
+
 def get_permissions_file_path() -> str:
     from platform_utils import get_app_data_dir
     app_folder = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
@@ -1473,9 +1484,14 @@ class DirectorTab(QWidget):
             if is_director:
                 target_mode = "remote" if sub == "lan" else "webrtc_client"
                 idx = self.combo_conn_mode.findData(target_mode)
+                mode_changed = False
                 if idx >= 0 and self.combo_conn_mode.currentIndex() != idx:
                     self.combo_conn_mode.setCurrentIndex(idx)
+                    mode_changed = True
                 self.combo_conn_mode.setEnabled(False)
+                if sub == "lan" and not mode_changed:
+                    self.conn_mode = "remote"
+                    self._ensure_lan_soundboard_client()
             else:
                 self.combo_conn_mode.setEnabled(True)
 
@@ -2822,10 +2838,10 @@ class DirectorTab(QWidget):
             if d:
                 self.dock_orientation = d.get("orientation", "horizontal")
                 self.conn_mode = d.get("conn_mode", "local")
-                self.remote_host = d.get("remote_host", "127.0.0.1")
+                self.remote_host = str(d.get("remote_host") or "127.0.0.1").strip() or "127.0.0.1"
 
-                self.remote_port = d.get("remote_port", "59650")
-                self.api_key = obfuscate_str(d.get("api_key_obf", ""))
+                self.remote_port = str(d.get("remote_port") or "59650").strip() or "59650"
+                self.api_key = resolve_director_api_key(d)
                 if hasattr(self, "chk_lan_video"):
                     self.chk_lan_video.setChecked(bool(d.get("lan_video_enabled", False)))
                 if hasattr(self, "combo_lan_fps"):
@@ -2891,17 +2907,21 @@ class DirectorTab(QWidget):
                         my_user = (getattr(overlay, "twitch_login", "") or getattr(overlay, "twitch_display_name", "")) if overlay else ""
                     self.edit_client_my_user.setText(my_user)
 
-                if hasattr(self, "combo_conn_mode"):
-                    idx = self.combo_conn_mode.findData(self.conn_mode)
-                    if idx >= 0:
-                        self.combo_conn_mode.setCurrentIndex(idx)
-                    self._on_conn_mode_changed()
                 if hasattr(self, "edit_remote_host"):
                     self.edit_remote_host.setText(self.remote_host)
                 if hasattr(self, "edit_remote_port"):
                     self.edit_remote_port.setText(str(self.remote_port))
                 if hasattr(self, "edit_api_key"):
                     self.edit_api_key.setText(self.api_key)
+                if hasattr(self, "combo_conn_mode"):
+                    idx = self.combo_conn_mode.findData(self.conn_mode)
+                    if idx >= 0:
+                        self.combo_conn_mode.blockSignals(True)
+                        try:
+                            self.combo_conn_mode.setCurrentIndex(idx)
+                        finally:
+                            self.combo_conn_mode.blockSignals(False)
+                    self._on_conn_mode_changed()
 
                 if hasattr(self, "slobs_client") and self.slobs_client:
                     self.slobs_client.configure_connection(

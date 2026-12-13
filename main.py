@@ -954,6 +954,7 @@ class RedBorderOverlay(QMainWindow):
         # 2. StreamlabsClient watchdog & transport
         try:
             from streamlabs_client import get_streamlabs_client
+            from director_tab import resolve_director_api_key
             slobs = get_streamlabs_client()
             if slobs:
                 if role == "director" and sub == "chat_mod":
@@ -975,7 +976,7 @@ class RedBorderOverlay(QMainWindow):
                             mode=cfg_mode,
                             host=str(ds.get("remote_host", "127.0.0.1") or "127.0.0.1"),
                             port=r_port,
-                            token=str(ds.get("api_key", "") or ""),
+                            token=resolve_director_api_key(ds),
                         )
                     if hasattr(slobs, "resume_watchdog"):
                         slobs.resume_watchdog()

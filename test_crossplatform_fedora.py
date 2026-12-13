@@ -225,5 +225,112 @@ class TestCrossPlatformStaticSafety(unittest.TestCase):
         self.assertEqual(res.returncode, 0, f"Linux import simulation failed:\n{res.stderr}\n{res.stdout}")
 
 
+class TestRemoteLanStartupAndReconnect(unittest.TestCase):
+    def test_resolve_director_api_key_and_apply_role_daemons_token(self):
+        import director_tab
+        import main
+        import streamlabs_client
+
+        secret = "slobs-lan-secret-987"
+        obf = director_tab.obfuscate_str(secret)
+
+        self.assertEqual(director_tab.resolve_director_api_key({"api_key_obf": obf}), secret)
+        self.assertEqual(director_tab.resolve_director_api_key({"api_key": "plain-tok", "api_key_obf": obf}), "plain-tok")
+        self.assertEqual(director_tab.resolve_director_api_key({}), "")
+
+        for role, sub in (("director", "lan"), ("streamer", "p2p")):
+            slobs_mock = MagicMock()
+            slobs_mock.is_connected.return_value = True
+            ov = SimpleNamespace(
+                role_profile=role,
+                director_subrole=sub,
+                director_settings={
+                    "conn_mode": "remote",
+                    "remote_host": "192.168.4.119",
+                    "remote_port": "59650",
+                    "api_key_obf": obf,
+                },
+            )
+            with patch.object(streamlabs_client, "get_streamlabs_client", return_value=slobs_mock):
+                main.RedBorderOverlay.apply_role_daemons(ov)
+            slobs_mock.configure_connection.assert_called_once_with(
+                mode="remote",
+                host="192.168.4.119",
+                port=59650,
+                token=secret,
+            )
+
+        # Plaintext fallback (e.g., immediately after SetupWizard writes api_key)
+        slobs_plain = MagicMock()
+        slobs_plain.is_connected.return_value = True
+        ov_plain = SimpleNamespace(
+            role_profile="director",
+            director_subrole="lan",
+            director_settings={
+                "conn_mode": "remote",
+                "remote_host": "192.168.4.119",
+                "remote_port": "59650",
+                "api_key": "wizard-token",
+            },
+        )
+        with patch.object(streamlabs_client, "get_streamlabs_client", return_value=slobs_plain):
+            main.RedBorderOverlay.apply_role_daemons(ov_plain)
+        slobs_plain.configure_connection.assert_called_once_with(
+            mode="remote",
+            host="192.168.4.119",
+            port=59650,
+            token="wizard-token",
+        )
+
+    def test_director_tab_load_from_settings_remote_populates_host_before_soundboard_connect(self):
+        import director_tab
+
+        slobs_mock = MagicMock()
+        slobs_mock.is_connected.return_value = True
+        slobs_mock.get_cached_audio_sources.return_value = []
+        connect_calls = []
+
+        def fake_connect_to_host(_self, host, port=59651):
+            connect_calls.append((host, port))
+
+        with patch.object(director_tab, "get_streamlabs_client", return_value=slobs_mock), \
+             patch.object(director_tab.SoundboardLANClient, "connect_to_host", fake_connect_to_host), \
+             patch.object(director_tab.QTimer, "singleShot"):
+            tab = director_tab.DirectorTab(main_win=None)
+            try:
+                connect_calls.clear()
+                slobs_mock.configure_connection.reset_mock()
+
+                secret = "slobs-lan-secret-987"
+                tab.load_from_settings({
+                    "conn_mode": "remote",
+                    "remote_host": "192.168.4.119",
+                    "remote_port": "59650",
+                    "api_key_obf": director_tab.obfuscate_str(secret),
+                })
+
+                self.assertEqual(tab.edit_remote_host.text(), "192.168.4.119")
+                self.assertEqual(tab.edit_remote_port.text(), "59650")
+                self.assertEqual(tab.edit_api_key.text(), secret)
+                self.assertEqual(connect_calls, [("192.168.4.119", 59651)])
+                slobs_mock.configure_connection.assert_called_with(
+                    mode="remote",
+                    host="192.168.4.119",
+                    port="59650",
+                    token=secret,
+                )
+
+                # Calling set_role_profile("director", "lan") when combo_conn_mode is already "remote"
+                # must still connect SoundboardLANClient using the configured LAN host/port.
+                connect_calls.clear()
+                self.assertEqual(tab.combo_conn_mode.currentData(), "remote")
+                tab.set_role_profile("director", "lan")
+                self.assertEqual(connect_calls, [("192.168.4.119", 59651)])
+            finally:
+                if getattr(tab, "soundboard_lan_client", None):
+                    tab.soundboard_lan_client.disconnect_client()
+                tab.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()
