@@ -695,6 +695,34 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             DirectorTab._fire_scene_hotkey_for_target(dt, "Legal-View")
         self.assertEqual(fired, [("Ctrl+Num8", "SandMan View"), ("Ctrl+Num7", "Legal-View")])
 
+    def test_collapsed_nav_verbage_matches_sidebar_and_cycler_scrollable(self):
+        from PyQt6.QtWidgets import QApplication, QScrollArea
+        from settings_ui import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        ov = _DummyOverlay()
+        ov.role_profile = "streamer"
+        ov.cycler_engine = None
+        ov.auto_clip_engine = None
+        ov.soundboard_engine = None
+        with patch("streamlabs_client.get_streamlabs_client") as mock_get_slobs:
+            sl = MagicMock()
+            sl.is_connected.return_value = False
+            mock_get_slobs.return_value = sl
+            win = SettingsWindow(ov)
+            try:
+                texts = [win.combo_collapsed_nav.itemText(i) for i in range(win.combo_collapsed_nav.count())]
+                self.assertIn("   🚀  Launchpad", texts)
+                self.assertIn("   🏠  Main", texts)
+                self.assertIn("   🎧  Audio & Routing", texts)
+                self.assertIn("   🎙️  Auto-Clip/Markers", texts)
+                self.assertNotIn("   🎙️  Auto-Clip & Stream Markers", texts)
+
+                self.assertIsInstance(win.tab_cycler._scroll_area, QScrollArea)
+                self.assertGreaterEqual(win.tab_cycler.list_items.minimumHeight(), 100)
+            finally:
+                win.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

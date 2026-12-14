@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QComboBox, QSpinBox, QLineEdit, QCheckBox, QGroupBox,
     QListWidget, QListWidgetItem, QFileDialog, QMessageBox,
-    QFrame, QDialog, QDialogButtonBox, QFormLayout, QTabWidget
+    QFrame, QDialog, QDialogButtonBox, QFormLayout, QTabWidget, QScrollArea
 )
 from PyQt6.QtGui import QGuiApplication, QFont
 
@@ -49,9 +49,20 @@ class CyclerTab(QWidget):
         self.main_win = main_win
         self.engine = engine
 
-        main_layout = QVBoxLayout(self)
-        main_layout.setSpacing(5)
-        main_layout.setContentsMargins(12, 4, 12, 4)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(0)
+
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_content = QWidget()
+        main_layout = QVBoxLayout(scroll_content)
+        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(12, 4, 12, 6)
+        scroll.setWidget(scroll_content)
+        outer_layout.addWidget(scroll)
+        self._scroll_area = scroll
 
         # ---------------- 1. LIVE DIGITAL HUD DISPLAY BANNER ----------------
         self.card_display = QFrame()
@@ -188,9 +199,9 @@ class CyclerTab(QWidget):
         # Interactive List Widget
         self.list_items = QListWidget()
         self.list_items.setObjectName("cyclerList")
-        self.list_items.setFixedHeight(100)
+        self.list_items.setMinimumHeight(110)
         self.list_items.itemDoubleClicked.connect(self._on_item_double_clicked)
-        grp_list_lay.addWidget(self.list_items)
+        grp_list_lay.addWidget(self.list_items, 1)
 
         # Item Action Toolbar - Row 1 (Selection & File IO)
         tb_layout = QHBoxLayout()
@@ -247,7 +258,7 @@ class CyclerTab(QWidget):
         preset_layout.addStretch()
         grp_list_lay.addLayout(preset_layout)
 
-        main_layout.addWidget(grp_list)
+        main_layout.addWidget(grp_list, 1)
 
         # ---------------- 3. BOTTOM CONFIGURATION TABS ----------------
         self.tabs_config = QTabWidget()
@@ -357,7 +368,6 @@ class CyclerTab(QWidget):
         self.tabs_config.addTab(tab_obs, "📡  OBS / Streamlabs Text Sync")
 
         main_layout.addWidget(self.tabs_config)
-        main_layout.addStretch()
 
         # Connect engine signals
         self.engine.tick.connect(self._on_engine_tick)
