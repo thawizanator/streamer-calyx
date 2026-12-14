@@ -1613,9 +1613,14 @@ class SetupWizardDialog(QDialog):
                         w = _WizardCorePluginWorker(pm, to_install, parent=ov_ref)
 
                         def _on_installed(pid: str, ok: bool, path_or_err: str):
-                            if ok and hasattr(pm, "install_plugin_archive"):
-                                inst_ok, inst_msg = pm.install_plugin_archive(path_or_err, is_core=True)
+                            if ok and hasattr(pm, "install_calyxplugin"):
+                                inst_ok, inst_msg = pm.install_calyxplugin(path_or_err)
                                 log_debug("PLUGIN" if inst_ok else "PLUGIN_ERR", f"Wizard plugin install '{pid}': {inst_msg}")
+                                try:
+                                    if os.path.exists(path_or_err):
+                                        os.remove(path_or_err)
+                                except Exception:
+                                    pass
                                 if inst_ok and sw_ref and hasattr(sw_ref, "tab_plugins"):
                                     try:
                                         sw_ref.tab_plugins.refresh_list()

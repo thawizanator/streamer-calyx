@@ -753,6 +753,7 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         ov.setup_wizard_completed = False
         ov.plugin_manager = MagicMock()
         ov.plugin_manager._registry = {}
+        ov.plugin_manager.install_calyxplugin.return_value = (True, "Installed")
         sw = _DummySettingsWin(ov)
         wiz = SetupWizardDialog(sw)
         wiz._plugin_checks = {"calyx.test_plug": QCheckBox("Test")}
@@ -761,10 +762,13 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             with patch("setup_wizard._WizardCorePluginWorker") as mock_w_cls:
                 mock_w = MagicMock()
                 mock_w_cls.return_value = mock_w
-                # Trigger finish handler directly
                 wiz._on_finish()
                 self.assertIn(mock_w, getattr(ov, "_wizard_plugin_workers", []))
                 mock_w.start.assert_called_once()
+                # Verify finished_one callback invokes pm.install_calyxplugin
+                cb = mock_w.finished_one.connect.call_args[0][0]
+                cb("calyx.test_plug", True, "C:/tmp/calyx.test_plug.calyxplugin")
+                ov.plugin_manager.install_calyxplugin.assert_called_once_with("C:/tmp/calyx.test_plug.calyxplugin")
         finally:
             wiz.deleteLater()
 
