@@ -1464,9 +1464,9 @@ class RedBorderOverlay(QMainWindow):
         )
         self.twitch_eventsub.start()
 
-    def dispatch_twitch_call(self, command, argument):
+    def dispatch_twitch_call(self, command, argument, silent_success: bool = False, silent_all: bool = False):
         log_debug("TWITCH", f"Dispatching command='{command}', argument='{argument}' (channel='{self.twitch_channel}', user_id='{self.twitch_user_id}')")
-        self.worker = TwitchCommandWorker(
+        worker = TwitchCommandWorker(
             command=command,
             argument=argument,
             token=self.twitch_token,
@@ -1474,8 +1474,25 @@ class RedBorderOverlay(QMainWindow):
             channel_name=self.twitch_channel,
             user_id=self.twitch_user_id
         )
-        self.worker.result_signal.connect(self.on_twitch_worker_result)
-        self.worker.start()
+        self.worker = worker
+        if not hasattr(self, "_twitch_workers") or self._twitch_workers is None:
+            self._twitch_workers = []
+        self._twitch_workers.append(worker)
+        worker.finished.connect(
+            lambda w=worker: self._twitch_workers.remove(w) if w in self._twitch_workers else None
+        )
+
+        def _on_done(message, is_success):
+            if silent_all:
+                log_debug("TWITCH_RESPONSE", f"Silent(all) Success={is_success} | message='{message}'")
+                return
+            if silent_success and is_success:
+                log_debug("TWITCH_RESPONSE", f"Silent(success) message='{message}'")
+                return
+            self.on_twitch_worker_result(message, is_success)
+
+        worker.result_signal.connect(_on_done)
+        worker.start()
 
     def show_hud_toast(self, message, is_success):
         try:

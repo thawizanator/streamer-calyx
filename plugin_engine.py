@@ -145,9 +145,9 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "calyx.multichat",
         "name": "Unified Multi-Stream Chat",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "author": "Streamer Calyx",
-        "date": "2026-11-29",
+        "date": "2026-12-14",
         "signed": True,
         "description": "Combines Twitch, YouTube, Kick, and custom platform chats into one scalable in-app & pop-out window with emoji, emote, GIF, link, and spam filters.",
         "category": "PLUGINS",
@@ -273,7 +273,13 @@ class CalyxAPI:
         self._manager.subscribe_command(self.plugin_id, cmd_norm, callback)
         return True
 
-    def send_chat_message(self, text: str, platform: str = "twitch") -> bool:
+    def send_chat_message(
+        self,
+        text: str,
+        platform: str = "twitch",
+        silent_toast: bool = False,
+        silent_all: bool = False,
+    ) -> bool:
         """Send a reply back to stream chat (Twitch Helix / MultiPlatformGateway)."""
         if not self.has_permission("chat_send"):
             self.log("Permission denied: chat_send")
@@ -284,7 +290,15 @@ class CalyxAPI:
         try:
             plat = str(platform or "twitch").lower()
             if plat == "twitch" and hasattr(self._overlay, "dispatch_twitch_call"):
-                self._overlay.dispatch_twitch_call("/chat", msg[:500])
+                try:
+                    self._overlay.dispatch_twitch_call(
+                        "/chat",
+                        msg[:500],
+                        silent_success=bool(silent_toast),
+                        silent_all=bool(silent_all),
+                    )
+                except TypeError:
+                    self._overlay.dispatch_twitch_call("/chat", msg[:500])
                 return True
             gw = getattr(self._overlay, "platform_gateway", None)
             if gw and hasattr(gw, "dispatch_announcement"):
