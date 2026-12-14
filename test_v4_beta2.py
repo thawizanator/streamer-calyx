@@ -723,6 +723,30 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             finally:
                 win.deleteLater()
 
+    def test_setup_wizard_twitch_link_falls_back_when_empty_and_starts_worker(self):
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        ov.twitch_token = ""
+        ov.twitch_client_id = ""
+        ov.twitch_redirect_uri = ""
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        try:
+            with patch("settings_ui.TwitchAuthWorker") as mock_worker_cls:
+                mock_worker = MagicMock()
+                mock_worker_cls.return_value = mock_worker
+                wiz._on_wiz_twitch_clicked(for_mod=False)
+                mock_worker_cls.assert_called_once_with(
+                    "09inz20qnc8wbc7qemz9jl6kqf8iad",
+                    17563,
+                    "http://localhost:17563",
+                )
+                mock_worker.token_received.connect.assert_called_once()
+                mock_worker.auth_error.connect.assert_called_once()
+                mock_worker.start.assert_called_once()
+        finally:
+            wiz.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):

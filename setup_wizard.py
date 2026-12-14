@@ -1292,33 +1292,63 @@ class SetupWizardDialog(QDialog):
     def _start_wizard_twitch_oauth(self, for_mod: bool = False):
         if not self.overlay:
             return
+        btn = getattr(self, "btn_wiz_mod_tw", None) if for_mod else getattr(self, "btn_wiz_tw", None)
+        attr = "_mod_twitch_worker" if for_mod else "_twitch_worker"
+        old_worker = getattr(self, attr, None)
+        if old_worker is not None:
+            try:
+                old_worker.running = False
+                old_worker.wait(800)
+            except Exception:
+                pass
         try:
-            from settings_ui import TwitchAuthWorker, fetch_twitch_user_details
-            cid = getattr(self.overlay, "twitch_client_id", "09inz20qnc8wbc7qemz9jl6kqf8iad")
-            redir = getattr(self.overlay, "twitch_redirect_uri", "http://localhost:17563")
+            from settings_ui import TwitchAuthWorker, fetch_twitch_user_info, fetch_twitch_broadcaster_type
+            cid = (getattr(self.overlay, "twitch_client_id", "") or "").strip() or "09inz20qnc8wbc7qemz9jl6kqf8iad"
+            redir = (getattr(self.overlay, "twitch_redirect_uri", "") or "").strip() or "http://localhost:17563"
+            self.overlay.twitch_client_id = cid
+            self.overlay.twitch_redirect_uri = redir
+
+            if btn:
+                btn.setEnabled(False)
+                btn.setText("Authorizing...")
+
             worker = TwitchAuthWorker(cid, 17563, redir)
 
             def _on_tok(tok: str):
+                if btn:
+                    btn.setEnabled(True)
                 self.overlay.twitch_token = tok
-                uid, disp, login_name, btype = fetch_twitch_user_details(tok, cid)
-                self.overlay.twitch_user_id = uid
-                self.overlay.twitch_display_name = disp
-                self.overlay.twitch_login = login_name
-                self.overlay.twitch_broadcaster_type = btype
+                try:
+                    login_name, uid, disp = fetch_twitch_user_info(tok, cid)
+                    btype = fetch_twitch_broadcaster_type(tok, cid, login_name or "")
+                except Exception:
+                    login_name, uid, disp, btype = "", "", "", ""
+                self.overlay.twitch_user_id = uid or ""
+                self.overlay.twitch_display_name = disp or ""
+                self.overlay.twitch_login = login_name or ""
+                self.overlay.twitch_broadcaster_type = btype or ""
                 if not for_mod:
-                    self.overlay.twitch_channel = login_name or disp
+                    self.overlay.twitch_channel = login_name or disp or ""
                 self._refresh_wiz_twitch_ui()
                 if self.settings_win and hasattr(self.settings_win, "tab_twitch") and hasattr(self.settings_win.tab_twitch, "refresh_status"):
                     self.settings_win.tab_twitch.refresh_status()
 
+            def _on_err(err: str):
+                if btn:
+                    btn.setEnabled(True)
+                self._refresh_wiz_twitch_ui()
+                QMessageBox.warning(self, "Twitch Auth Error", str(err))
+
             worker.token_received.connect(_on_tok)
-            if for_mod:
-                self._mod_twitch_worker = worker
-            else:
-                self._twitch_worker = worker
+            worker.auth_error.connect(_on_err)
+            setattr(self, attr, worker)
             worker.start()
         except Exception as e:
+            if btn:
+                btn.setEnabled(True)
+            self._refresh_wiz_twitch_ui()
             log_debug("ERROR", f"Wizard Twitch OAuth error: {e}")
+            QMessageBox.warning(self, "Twitch Auth Error", f"Could not start Twitch login:\n{e}")
 
     def _test_slobs_conn(self):
         try:
