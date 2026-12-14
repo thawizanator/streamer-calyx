@@ -1606,12 +1606,34 @@ class SetupWizardDialog(QDialog):
                         if chk.isChecked() and pid not in installed_ids
                     ]
                     if to_install:
-                        w = _WizardCorePluginWorker(pm, to_install, parent=self.overlay)
-                        def _on_installed(_pid: str, ok: bool, path_or_err: str):
+                        ov_ref = self.overlay
+                        sw_ref = self.settings_win
+                        if not hasattr(ov_ref, "_wizard_plugin_workers"):
+                            ov_ref._wizard_plugin_workers = []
+                        w = _WizardCorePluginWorker(pm, to_install, parent=ov_ref)
+
+                        def _on_installed(pid: str, ok: bool, path_or_err: str):
                             if ok and hasattr(pm, "install_plugin_archive"):
-                                pm.install_plugin_archive(path_or_err, is_core=True)
+                                inst_ok, inst_msg = pm.install_plugin_archive(path_or_err, is_core=True)
+                                log_debug("PLUGIN" if inst_ok else "PLUGIN_ERR", f"Wizard plugin install '{pid}': {inst_msg}")
+                                if inst_ok and sw_ref and hasattr(sw_ref, "tab_plugins"):
+                                    try:
+                                        sw_ref.tab_plugins.refresh_list()
+                                    except Exception:
+                                        pass
+                            else:
+                                log_debug("PLUGIN_ERR", f"Wizard plugin download failed '{pid}': {path_or_err}")
+
+                        def _on_worker_done(_w=w):
+                            try:
+                                if hasattr(ov_ref, "_wizard_plugin_workers") and _w in ov_ref._wizard_plugin_workers:
+                                    ov_ref._wizard_plugin_workers.remove(_w)
+                            except Exception:
+                                pass
+
                         w.finished_one.connect(_on_installed)
-                        self._plugin_workers.append(w)
+                        w.finished.connect(_on_worker_done)
+                        ov_ref._wizard_plugin_workers.append(w)
                         w.start()
 
                 if hasattr(self.overlay, "save_settings"):

@@ -111,7 +111,7 @@ Function ${UN_PREFIX}CheckAndCloseRunningApp
         Return
     ${EndIf}
 
-    MessageBox MB_YESNOCANCEL|MB_ICONEXCLAMATION "${PRODUCT_NAME} is currently running ($R0).$\r$\n$\r$\nPlease close ${PRODUCT_NAME} before continuing so all files can be updated cleanly.$\r$\n$\r$\n• Click 'Yes' to automatically close ${PRODUCT_NAME} and continue.$\r$\n• Click 'No' if you have closed it manually to re-check.$\r$\n• Click 'Cancel' to exit." /SD IDYES IDYES auto_close_app IDNO recheck_running
+    MessageBox MB_YESNOCANCEL|MB_ICONEXCLAMATION "${PRODUCT_NAME} is currently running ($R0).$\r$\n$\r$\nPlease close ${PRODUCT_NAME} before continuing so all files can be updated cleanly.$\r$\n$\r$\n- Click 'Yes' to automatically close ${PRODUCT_NAME} and continue.$\r$\n- Click 'No' if you have closed it manually to re-check.$\r$\n- Click 'Cancel' to exit." /SD IDYES IDYES auto_close_app IDNO recheck_running
     Abort
 
     auto_close_app:

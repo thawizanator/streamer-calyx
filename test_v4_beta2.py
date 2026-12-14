@@ -747,6 +747,27 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         finally:
             wiz.deleteLater()
 
+    def test_setup_wizard_plugin_worker_persists_on_overlay(self):
+        from PyQt6.QtWidgets import QCheckBox
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        ov.plugin_manager = MagicMock()
+        ov.plugin_manager._registry = {}
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        wiz._plugin_checks = {"calyx.test_plug": QCheckBox("Test")}
+        wiz._plugin_checks["calyx.test_plug"].setChecked(True)
+        try:
+            with patch("setup_wizard._WizardCorePluginWorker") as mock_w_cls:
+                mock_w = MagicMock()
+                mock_w_cls.return_value = mock_w
+                # Trigger finish handler directly
+                wiz._on_finish()
+                self.assertIn(mock_w, getattr(ov, "_wizard_plugin_workers", []))
+                mock_w.start.assert_called_once()
+        finally:
+            wiz.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
