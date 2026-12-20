@@ -124,6 +124,7 @@ class DeOrbitSequenceEngine(QObject):
         self.mute_mics = True
         self.start_credits_cycler = True
         self.stop_stream_on_finish = True
+        self.close_slobs_on_finish = False
         self.farewell_chat_message = ""
 
         # Active State
@@ -142,6 +143,13 @@ class DeOrbitSequenceEngine(QObject):
         self.remaining_seconds = max(5, int(self.countdown_seconds))
         self._muted_sources = []
         log_debug("DEORBIT", f"Initiating De-Orbit sequence ({self.remaining_seconds}s countdown).")
+
+        # 0. Stop OBS/SLOBS Replay Buffer immediately if active
+        if self.slobs_client and self.slobs_client.is_connected() and hasattr(self.slobs_client, "stop_replay_buffer_if_active"):
+            try:
+                self.slobs_client.stop_replay_buffer_if_active()
+            except Exception as e:
+                log_debug("DEORBIT", f"Replay buffer stop error: {e}")
 
         # 1. Switch SLOBS to Outro / Ending scene
         if self.outro_scene_name and self.slobs_client and self.slobs_client.is_connected():
@@ -216,6 +224,10 @@ class DeOrbitSequenceEngine(QObject):
             except Exception as e:
                 log_debug("DEORBIT", f"Error stopping stream: {e}")
 
+        if self.close_slobs_on_finish and self.slobs_client and hasattr(self.slobs_client, "shutdown_broadcast_app"):
+            QTimer.singleShot(1500, self.slobs_client.shutdown_broadcast_app)
+            log_debug("DEORBIT", "Scheduled OBS / Streamlabs Desktop shutdown in 1.5s.")
+
         if self.ifttt_engine:
             self.ifttt_engine.fire_trigger("deorbit_completed")
 
@@ -254,6 +266,7 @@ class DeOrbitSequenceEngine(QObject):
             "mute_mics": self.mute_mics,
             "start_credits_cycler": self.start_credits_cycler,
             "stop_stream_on_finish": self.stop_stream_on_finish,
+            "close_slobs_on_finish": self.close_slobs_on_finish,
             "farewell_chat_message": self.farewell_chat_message,
         }
 
@@ -265,4 +278,5 @@ class DeOrbitSequenceEngine(QObject):
         self.mute_mics = bool(d.get("mute_mics", True))
         self.start_credits_cycler = bool(d.get("start_credits_cycler", True))
         self.stop_stream_on_finish = bool(d.get("stop_stream_on_finish", True))
+        self.close_slobs_on_finish = bool(d.get("close_slobs_on_finish", False))
         self.farewell_chat_message = str(d.get("farewell_chat_message", ""))

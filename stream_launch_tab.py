@@ -60,6 +60,9 @@ class IFTTTRulesDialog(QDialog):
         self.txt_trigger_param.setPlaceholderText("Scene filter (for Scene Switch, optional)")
         grid.addWidget(self.txt_trigger_param, 0, 2)
 
+        self.combo_trigger_scene = QComboBox()
+        grid.addWidget(self.combo_trigger_scene, 0, 2)
+
         grid.addWidget(QLabel("<b>THEN THAT:</b>"), 1, 0)
         self.combo_action = QComboBox()
         for aid, alabel in IFTTT_ACTIONS:
@@ -69,6 +72,14 @@ class IFTTTRulesDialog(QDialog):
         self.txt_action_param = QLineEdit()
         self.txt_action_param.setPlaceholderText("Target (Scene / Mic / Chat Msg / #Color / Note)")
         grid.addWidget(self.txt_action_param, 1, 2)
+
+        self.combo_action_scene = QComboBox()
+        grid.addWidget(self.combo_action_scene, 1, 2)
+
+        self._populate_scene_dropdowns()
+        self.combo_trigger.currentIndexChanged.connect(self._update_param_inputs)
+        self.combo_action.currentIndexChanged.connect(self._update_param_inputs)
+        self._update_param_inputs()
 
         btn_add = QPushButton("➕ Add Rule")
         btn_add.setStyleSheet("background-color: #9146ff; color: white; font-weight: bold; padding: 4px 10px;")
@@ -109,11 +120,54 @@ class IFTTTRulesDialog(QDialog):
             txt = f"{st} IF {trig_map.get(r.get('trigger'), r.get('trigger'))}{tp}  ==>  {act_map.get(r.get('action'), r.get('action'))}{ap}"
             self.list_rules.addItem(QListWidgetItem(txt))
 
+    def _populate_scene_dropdowns(self):
+        scenes = []
+        slobs = getattr(self.ifttt_engine, "slobs_client", None) if self.ifttt_engine else None
+        if slobs and hasattr(slobs, "is_connected") and slobs.is_connected() and hasattr(slobs, "fetch_scenes"):
+            try:
+                for sc in slobs.fetch_scenes() or []:
+                    name = (sc.get("name") or "").strip() if isinstance(sc, dict) else str(sc).strip()
+                    if name and name not in scenes:
+                        scenes.append(name)
+            except Exception:
+                pass
+
+        self.combo_trigger_scene.clear()
+        self.combo_trigger_scene.addItem("(Any Scene)", "")
+        for name in scenes:
+            self.combo_trigger_scene.addItem(name, name)
+
+        self.combo_action_scene.clear()
+        if scenes:
+            self.combo_action_scene.setEditable(False)
+            for name in scenes:
+                self.combo_action_scene.addItem(name, name)
+        else:
+            self.combo_action_scene.setEditable(True)
+            self.combo_action_scene.setPlaceholderText("Connect OBS/SLOBS for scene list or type scene...")
+
+    def _update_param_inputs(self):
+        tid = self.combo_trigger.currentData()
+        is_trig_scene = (tid == "scene_switched")
+        self.combo_trigger_scene.setVisible(is_trig_scene)
+        self.txt_trigger_param.setVisible(not is_trig_scene)
+
+        aid = self.combo_action.currentData()
+        is_act_scene = (aid == "switch_scene")
+        self.combo_action_scene.setVisible(is_act_scene)
+        self.txt_action_param.setVisible(not is_act_scene)
+
     def _add_rule(self):
         tid = self.combo_trigger.currentData()
         aid = self.combo_action.currentData()
-        tp = self.txt_trigger_param.text().strip()
-        ap = self.txt_action_param.text().strip()
+        if tid == "scene_switched":
+            tp = str(self.combo_trigger_scene.currentData() or "").strip()
+        else:
+            tp = self.txt_trigger_param.text().strip()
+        if aid == "switch_scene":
+            ap = str(self.combo_action_scene.currentData() or self.combo_action_scene.currentText() or "").strip()
+        else:
+            ap = self.txt_action_param.text().strip()
         self._rules.append({
             "id": f"rule_{len(self._rules) + 1}_{tid}",
             "enabled": True,
@@ -412,9 +466,11 @@ class StreamLaunchTab(QWidget):
         self.chk_deorbit_mute = QCheckBox("Mute Mics")
         self.chk_deorbit_cycler = QCheckBox("Start Credits / Cycler")
         self.chk_deorbit_stop = QCheckBox("Stop Stream at 0s")
+        self.chk_deorbit_close_slobs = QCheckBox("Close OBS / SLOBS at 0s")
         row_de_chks.addWidget(self.chk_deorbit_mute)
         row_de_chks.addWidget(self.chk_deorbit_cycler)
         row_de_chks.addWidget(self.chk_deorbit_stop)
+        row_de_chks.addWidget(self.chk_deorbit_close_slobs)
         row_de_chks.addStretch()
         lay_de.addLayout(row_de_chks)
 
@@ -1127,6 +1183,7 @@ class StreamLaunchTab(QWidget):
             self.chk_deorbit_mute.setChecked(bool(de.mute_mics))
             self.chk_deorbit_cycler.setChecked(bool(de.start_credits_cycler))
             self.chk_deorbit_stop.setChecked(bool(de.stop_stream_on_finish))
+            self.chk_deorbit_close_slobs.setChecked(bool(getattr(de, "close_slobs_on_finish", False)))
             self.txt_deorbit_chat.setText(de.farewell_chat_message)
 
             de.deorbit_started.connect(self._on_deorbit_started)
@@ -1139,6 +1196,7 @@ class StreamLaunchTab(QWidget):
         self.chk_deorbit_mute.toggled.connect(self._sync_deorbit_settings)
         self.chk_deorbit_cycler.toggled.connect(self._sync_deorbit_settings)
         self.chk_deorbit_stop.toggled.connect(self._sync_deorbit_settings)
+        self.chk_deorbit_close_slobs.toggled.connect(self._sync_deorbit_settings)
         self.txt_deorbit_chat.editingFinished.connect(self._sync_deorbit_settings)
 
     def _sync_deorbit_settings(self):
@@ -1150,6 +1208,7 @@ class StreamLaunchTab(QWidget):
         de.mute_mics = self.chk_deorbit_mute.isChecked()
         de.start_credits_cycler = self.chk_deorbit_cycler.isChecked()
         de.stop_stream_on_finish = self.chk_deorbit_stop.isChecked()
+        de.close_slobs_on_finish = self.chk_deorbit_close_slobs.isChecked()
         de.farewell_chat_message = self.txt_deorbit_chat.text().strip()
         if hasattr(self.overlay, "save_settings"):
             self.overlay.save_settings()

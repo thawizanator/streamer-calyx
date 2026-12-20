@@ -1137,6 +1137,48 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         sa.close()
         sa.deleteLater()
 
+    def test_ifttt_scene_dropdown_and_deorbit_replay_stop_and_close_slobs(self):
+        from stream_launch_tab import IFTTTRulesDialog, StreamLaunchTab
+        from deorbit_engine import IFTTTRuleEngine, DeOrbitSequenceEngine
+
+        sl = MagicMock()
+        sl.is_connected.return_value = True
+        sl.fetch_scenes.return_value = [{"name": "In-Game"}, {"name": "Stream Ending"}]
+        sl._call_rpc.return_value = {"replayBufferStatus": "running"}
+
+        ifttt = IFTTTRuleEngine(overlay=None, slobs_client=sl)
+        dlg = IFTTTRulesDialog(ifttt)
+        try:
+            idx_act = dlg.combo_action.findData("switch_scene")
+            dlg.combo_action.setCurrentIndex(idx_act)
+            self.assertTrue(dlg.combo_action_scene.isVisibleTo(dlg) or not dlg.combo_action_scene.isHidden())
+            self.assertEqual(dlg.combo_action_scene.count(), 2)
+            dlg.combo_action_scene.setCurrentIndex(1)
+            dlg._add_rule()
+            rules = dlg.get_rules()
+            self.assertEqual(len(rules), 1)
+            self.assertEqual(rules[0]["action_param"], "Stream Ending")
+        finally:
+            dlg.deleteLater()
+
+        ov = _DummyOverlay()
+        ov.cycler_engine = None
+        ov.deorbit_engine = DeOrbitSequenceEngine(overlay=ov, slobs_client=sl, ifttt_engine=ifttt)
+        ov.deorbit_engine.close_slobs_on_finish = True
+        sw = _DummySettingsWin(ov)
+        tab = StreamLaunchTab(sw)
+        try:
+            self.assertTrue(tab.chk_deorbit_close_slobs.isChecked())
+            ov.deorbit_engine.start_deorbit()
+            sl.stop_replay_buffer_if_active.assert_called_once()
+            ov.deorbit_engine._timer.stop()
+
+            with patch("deorbit_engine.QTimer.singleShot") as mock_single:
+                ov.deorbit_engine._complete_deorbit()
+                mock_single.assert_called_once_with(1500, sl.shutdown_broadcast_app)
+        finally:
+            tab.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -720,6 +720,55 @@ class StreamlabsClient(QObject):
                 log_debug("SLOBS", f"Error saving replay buffer: {e}")
         return False
 
+    def stop_replay_buffer_if_active(self) -> bool:
+        """Stops the OBS/SLOBS replay buffer if it is currently active/recording."""
+        if not self.is_connected():
+            return False
+        try:
+            res = self._call_rpc("getModel", "StreamingService")
+            replay_status = str(res.get("replayBufferStatus", "")).strip().lower() if isinstance(res, dict) else ""
+            if replay_status in ("running", "saving", "active"):
+                if getattr(self, "_mode", "local") == "remote":
+                    self._call_rpc_ws_async("stopReplayBuffer", "StreamingService")
+                else:
+                    self._call_rpc("stopReplayBuffer", "StreamingService")
+                log_debug("SLOBS", f"Dispatched stopReplayBuffer (previous status: {replay_status}).")
+                return True
+        except Exception as e:
+            log_debug("SLOBS", f"Error stopping replay buffer: {e}")
+        return False
+
+    def shutdown_broadcast_app(self) -> bool:
+        """Gracefully closes Streamlabs Desktop or OBS Studio."""
+        try:
+            import subprocess
+            import sys as _sys
+            if _sys.platform == "win32":
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                subprocess.Popen(
+                    [
+                        "taskkill",
+                        "/IM", "Streamlabs Desktop.exe",
+                        "/IM", "Streamlabs OBS.exe",
+                        "/IM", "obs64.exe",
+                        "/IM", "obs32.exe",
+                    ],
+                    creationflags=flags,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                subprocess.Popen(
+                    ["pkill", "-f", "obs|Streamlabs"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            log_debug("SLOBS", "Dispatched graceful shutdown to OBS / Streamlabs Desktop.")
+            return True
+        except Exception as e:
+            log_debug("SLOBS", f"Error shutting down OBS / Streamlabs Desktop: {e}")
+            return False
+
     def _check_watchdog(self):
         """Watchdog checks if connection is alive; if not, attempts reconnect."""
         if self._mode == "webrtc_client":
