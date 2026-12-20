@@ -601,12 +601,14 @@ class StreamLaunchTab(QWidget):
                         if slobs_status == "ended" or _t.time() >= getattr(self, "_launch_grace_until", 0.0):
                             log_debug("LAUNCHPAD", "Watchdog detected SLOBS stream offline. Auto-resetting Go for Launch to Standby.")
                             self.reset_to_standby(stop_timers=True)
-                    elif slobs_status == "live" and not self._is_live:
-                        import time as _t
-                        if _t.time() >= getattr(self, "_standby_grace_until", 0.0):
-                            log_debug("LAUNCHPAD", "Watchdog detected active SLOBS broadcast. Auto-updating Go for Launch to Active.")
-                            self._start_launch_automation_tools()
-                            self._set_live_state(True)
+                    elif slobs_status == "live":
+                        self._launch_grace_until = 0.0
+                        if not self._is_live:
+                            import time as _t
+                            if _t.time() >= getattr(self, "_standby_grace_until", 0.0):
+                                log_debug("LAUNCHPAD", "Watchdog detected active SLOBS broadcast. Auto-updating Go for Launch to Active.")
+                                self._start_launch_automation_tools()
+                                self._set_live_state(True)
             else:
                 self.lbl_chk_slobs.setText("• 📡 Streamlabs Desktop: <b style='color: #ef4444;'>Disconnected / Not Running</b>")
                 self.lbl_chk_scene.setText("• 🎬 Active Broadcast Scene: <span style='color: #71717a;'>Waiting for SLOBS...</span>")
@@ -1111,6 +1113,7 @@ class StreamLaunchTab(QWidget):
                     if hasattr(self.overlay, "show_hud_toast"):
                         self.overlay.show_hud_toast("⏹️ Stream broadcast ended in Streamlabs. Launchpad returned to Standby.", False)
         elif status == "live":
+            self._launch_grace_until = 0.0
             if not self._is_live:
                 log_debug("LAUNCHPAD", "Stream broadcast detected LIVE in Streamlabs Desktop. Updating Launchpad state.")
                 self._start_launch_automation_tools()
