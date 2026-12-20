@@ -669,6 +669,7 @@ class RedBorderOverlay(QMainWindow):
         self.activation_hotkey = "ctrl+add"
         self.primary_hotkey_enabled = False
         self.start_on_boot = False
+        self.auto_launch_broadcast_app = False
         self.streamer_mode = False
         self.content_creator_mode = False
         self.debug_mode = False
@@ -738,6 +739,7 @@ class RedBorderOverlay(QMainWindow):
                     self.activation_hotkey = normalize_hotkey(d.get("activation_hotkey", "ctrl+add"))
                     self.primary_hotkey_enabled = d.get("primary_hotkey_enabled", False)
                     self.start_on_boot = d.get("start_on_boot", False)
+                    self.auto_launch_broadcast_app = bool(d.get("auto_launch_broadcast_app", False))
                     self.streamer_mode = d.get("streamer_mode", False)
                     self.content_creator_mode = d.get("content_creator_mode", False)
                     self.debug_mode = d.get("debug_mode", False)
@@ -863,6 +865,7 @@ class RedBorderOverlay(QMainWindow):
             "activation_hotkey": normalize_hotkey(self.activation_hotkey),
             "primary_hotkey_enabled": self.primary_hotkey_enabled,
             "start_on_boot": self.start_on_boot,
+            "auto_launch_broadcast_app": getattr(self, "auto_launch_broadcast_app", False),
             "streamer_mode": self.streamer_mode,
             "content_creator_mode": getattr(self, "content_creator_mode", False),
             "debug_mode": self.debug_mode,
@@ -1251,6 +1254,11 @@ class RedBorderOverlay(QMainWindow):
         set_autostart_registry(self.start_on_boot)
         self.save_settings()
         log_debug("SYSTEM", f"Windows startup auto-launch toggled: {'ENABLED' if self.start_on_boot else 'DISABLED'}")
+
+    def set_auto_launch_broadcast_app(self, enabled):
+        self.auto_launch_broadcast_app = bool(enabled)
+        self.save_settings()
+        log_debug("SYSTEM", f"Auto-launch OBS/SLOBS on Go for Launch toggled: {'ENABLED' if self.auto_launch_broadcast_app else 'DISABLED'}")
 
     def rebind_activation_hotkey(self, new_hotkey=None):
         if new_hotkey is not None:

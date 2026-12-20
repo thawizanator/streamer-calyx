@@ -758,85 +758,181 @@ class StreamLaunchTab(QWidget):
                 self.overlay.save_settings()
 
 
+    def _find_broadcast_app_executable(self) -> str:
+        """Locates Streamlabs Desktop or OBS Studio executable on disk."""
+        candidates = []
+        if sys.platform == "win32":
+            pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+            pfx86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+            local_app = os.environ.get("LOCALAPPDATA", "")
+            candidates.extend([
+                os.path.join(pf, "Streamlabs OBS", "Streamlabs Desktop.exe"),
+                os.path.join(pf, "Streamlabs Desktop", "Streamlabs Desktop.exe"),
+                os.path.join(local_app, "Programs", "Streamlabs Desktop", "Streamlabs Desktop.exe") if local_app else "",
+                os.path.join(pfx86, "Streamlabs OBS", "Streamlabs Desktop.exe"),
+                os.path.join(pf, "obs-studio", "bin", "64bit", "obs64.exe"),
+                os.path.join(pfx86, "obs-studio", "bin", "64bit", "obs64.exe"),
+            ])
+            try:
+                import winreg
+                for reg_root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                    for sub in (
+                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Streamlabs Desktop.exe",
+                        r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\obs64.exe",
+                    ):
+                        try:
+                            with winreg.OpenKey(reg_root, sub) as k:
+                                val, _ = winreg.QueryValueEx(k, "")
+                                if val:
+                                    candidates.append(str(val).strip('"'))
+                        except OSError:
+                            pass
+            except Exception:
+                pass
+        else:
+            import shutil
+            for cmd in ("streamlabs-desktop", "obs"):
+                p = shutil.which(cmd)
+                if p:
+                    candidates.append(p)
+        for p in candidates:
+            if p and os.path.isfile(p):
+                return p
+        return ""
+
+    def _is_broadcast_process_running(self) -> bool:
+        """Checks if Streamlabs Desktop or OBS Studio process is currently running."""
+        if sys.platform == "win32":
+            try:
+                import subprocess
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                out = subprocess.check_output(
+                    ["tasklist", "/NH"],
+                    creationflags=flags,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                ).lower()
+                return any(n in out for n in ("streamlabs desktop.exe", "streamlabs obs.exe", "obs64.exe", "obs32.exe"))
+            except Exception:
+                return False
+        return False
+
+    def _start_wait_for_broadcast_app(self, exe_path: str = ""):
+        """Launches OBS/SLOBS if not running yet and polls until RPC is connected and ready."""
+        if exe_path and not self._is_broadcast_process_running():
+            try:
+                import subprocess
+                subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path) or None)
+                log_debug("LAUNCHPAD", f"Launched broadcast app: {exe_path}")
+            except Exception as e:
+                QMessageBox.warning(self, "Launch Failed", f"Could not start broadcast software:\n{e}")
+                return
+
+        self._wait_ticks = 0
+        self._wait_max_ticks = 60
+        if hasattr(self, "btn_master_launch"):
+            self.btn_master_launch.setEnabled(False)
+            self.btn_master_launch.setText("⏳  WAITING FOR STREAMLABS / OBS...")
+        if hasattr(self, "lbl_stream_status"):
+            self.lbl_stream_status.setText("<span style='color: #f59e0b;'>● STARTING BROADCAST APP...</span>")
+
+        if not hasattr(self, "_wait_broadcast_timer") or self._wait_broadcast_timer is None:
+            self._wait_broadcast_timer = QTimer(self)
+            self._wait_broadcast_timer.setInterval(1000)
+            self._wait_broadcast_timer.timeout.connect(self._poll_broadcast_app_ready)
+        self._wait_broadcast_timer.start()
+
+    def _poll_broadcast_app_ready(self):
+        self._wait_ticks = getattr(self, "_wait_ticks", 0) + 1
+        try:
+            if not self.slobs_client.is_connected():
+                self.slobs_client.connect_client()
+        except Exception:
+            pass
+
+        ready = False
+        if self.slobs_client.is_connected():
+            try:
+                scenes = self.slobs_client.fetch_scenes() if hasattr(self.slobs_client, "fetch_scenes") else self.slobs_client.get_cached_scenes()
+                ready = bool(scenes)
+            except Exception:
+                ready = True
+
+        if ready:
+            self._wait_broadcast_timer.stop()
+            if hasattr(self, "btn_master_launch"):
+                self.btn_master_launch.setEnabled(True)
+            log_debug("LAUNCHPAD", f"Broadcast software ready after {self._wait_ticks}s; committing launch.")
+            self._execute_launch_sequence()
+            return
+
+        if self._wait_ticks >= getattr(self, "_wait_max_ticks", 60):
+            self._wait_broadcast_timer.stop()
+            if hasattr(self, "btn_master_launch"):
+                self.btn_master_launch.setEnabled(True)
+            self._set_live_state(False, stop_timers=False)
+            log_debug("LAUNCHPAD", "Timed out waiting for Streamlabs / OBS to become ready.")
+            QMessageBox.warning(
+                self,
+                "Broadcast Software Timeout",
+                "Streamlabs Desktop / OBS Studio did not finish starting within 60 seconds.\n\n"
+                "Please verify it opened cleanly, then click 'GO FOR LAUNCH' again.",
+            )
+
     def _on_master_launch_clicked(self):
         if not self._is_live:
-            # Trigger Launch!
-            log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
-
-            # Rotate Auto-Clip & Moments logs for this new stream session
-            if self.overlay:
-                ac = getattr(self.overlay, "auto_clip_engine", None)
-                if ac and hasattr(ac, "start_new_session_log"):
-                    ac.start_new_session_log()
-                ml = getattr(self.overlay, "moments_logger", None)
-                if ml and hasattr(ml, "reset_session"):
-                    ml.reset_session()
-            
-            # 1. Start Stream in SLOBS if connected (reconnect if needed)
+            # 0. Ensure OBS / Streamlabs Desktop is open and ready before committing to launch
             if not self.slobs_client.is_connected():
                 try:
                     self.slobs_client.connect_client()
                 except Exception:
                     pass
-            if self.slobs_client.is_connected():
-                try:
-                    cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
-                    if cur_status not in ("live", "starting"):
-                        if getattr(self.slobs_client, "_mode", "local") == "remote":
-                            self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
-                        else:
-                            self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
-                        log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
+
+            if not self.slobs_client.is_connected():
+                exe_path = self._find_broadcast_app_executable()
+                proc_running = self._is_broadcast_process_running()
+                auto_launch = bool(getattr(self.overlay, "auto_launch_broadcast_app", False))
+
+                if proc_running:
+                    # App is already starting up; wait until RPC is ready
+                    self._start_wait_for_broadcast_app("")
+                    return
+
+                if auto_launch:
+                    if exe_path:
+                        self._start_wait_for_broadcast_app(exe_path)
+                        return
+                    QMessageBox.warning(
+                        self,
+                        "Broadcast Software Not Found",
+                        "Streamlabs Desktop / OBS Studio is not running and could not be located automatically.\n\n"
+                        "Please open Streamlabs Desktop or OBS Studio first before clicking Go for Launch.",
+                    )
+                    return
+
+                if exe_path:
+                    ans = QMessageBox.question(
+                        self,
+                        "Broadcast Software Not Open",
+                        "Streamlabs Desktop / OBS Studio is not currently open.\n\n"
+                        "Would you like Streamer Calyx to open it for you and wait until it is ready before launching?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    )
+                    if ans == QMessageBox.StandardButton.Yes:
+                        self._start_wait_for_broadcast_app(exe_path)
                     else:
-                        log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Error toggling streaming: {e}")
-            else:
-                log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
+                        log_debug("LAUNCHPAD", "Launch cancelled: broadcast software is not open.")
+                    return
 
-            # 2. Start Chronos Timers (if option enabled)
-            start_chrono = self.chk_launch_chrono.isChecked() if hasattr(self, "chk_launch_chrono") else True
-            if start_chrono:
-                if hasattr(self.overlay, "chronos_engine") and self.overlay.chronos_engine:
-                    try:
-                        self.overlay.chronos_engine.start()
-                        log_debug("LAUNCHPAD", "Started Chronos stream timers.")
-                    except Exception as e:
-                        log_debug("LAUNCHPAD", f"Chronos start error: {e}")
-            else:
-                log_debug("LAUNCHPAD", "Skipping Chronos start (launch option unchecked).")
+                QMessageBox.warning(
+                    self,
+                    "Broadcast Software Not Open",
+                    "Streamlabs Desktop / OBS Studio is not currently open and could not be located automatically.\n\n"
+                    "Please open Streamlabs Desktop or OBS Studio first before clicking Go for Launch.",
+                )
+                return
 
-            # 3. Start Rotating Trivia Cycler (if option enabled)
-            start_trivia = self.chk_launch_trivia.isChecked() if hasattr(self, "chk_launch_trivia") else True
-            if start_trivia:
-                if hasattr(self.overlay, "cycler_engine") and self.overlay.cycler_engine:
-                    try:
-                        self.overlay.cycler_engine.start()
-                        log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
-                    except Exception as e:
-                        log_debug("LAUNCHPAD", f"Cycler start error: {e}")
-            else:
-                log_debug("LAUNCHPAD", "Skipping Trivia Cycler start (launch option unchecked).")
-
-            # 4. Flash temporary green confirmation border
-            if hasattr(self.overlay, "flash_temporary_alert"):
-                self.overlay.flash_temporary_alert(duration_ms=2000, color=QColor("#22c55e"))
-
-            # 5. Play chime
-            if hasattr(self.overlay, "soundboard_engine") and self.overlay.soundboard_engine:
-                try:
-                    self.overlay.soundboard_engine.play_marker_chime()
-                except Exception:
-                    pass
-
-            # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
-            if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
-                if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
-                    self.overlay.dispatch_discord_webhook(force=False)
-
-            self._set_live_state(True)
-            if hasattr(self.overlay, "show_hud_toast"):
-                self.overlay.show_hud_toast("🚀 STREAM LAUNCH INITIATED! Good luck with your broadcast!", True)
+            self._execute_launch_sequence()
         else:
             # Stop broadcast
             confirm = QMessageBox.question(
@@ -853,6 +949,85 @@ class StreamLaunchTab(QWidget):
                     except Exception:
                         pass
                 self.reset_to_standby(stop_timers=True)
+
+    def _execute_launch_sequence(self):
+        # Trigger Launch!
+        log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
+
+        # Rotate Auto-Clip & Moments logs for this new stream session
+        if self.overlay:
+            ac = getattr(self.overlay, "auto_clip_engine", None)
+            if ac and hasattr(ac, "start_new_session_log"):
+                ac.start_new_session_log()
+            ml = getattr(self.overlay, "moments_logger", None)
+            if ml and hasattr(ml, "reset_session"):
+                ml.reset_session()
+        
+        # 1. Start Stream in SLOBS if connected (reconnect if needed)
+        if not self.slobs_client.is_connected():
+            try:
+                self.slobs_client.connect_client()
+            except Exception:
+                pass
+        if self.slobs_client.is_connected():
+            try:
+                cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
+                if cur_status not in ("live", "starting"):
+                    if getattr(self.slobs_client, "_mode", "local") == "remote":
+                        self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
+                    else:
+                        self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
+                    log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
+                else:
+                    log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
+            except Exception as e:
+                log_debug("LAUNCHPAD", f"Error toggling streaming: {e}")
+        else:
+            log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
+
+        # 2. Start Chronos Timers (if option enabled)
+        start_chrono = self.chk_launch_chrono.isChecked() if hasattr(self, "chk_launch_chrono") else True
+        if start_chrono:
+            if hasattr(self.overlay, "chronos_engine") and self.overlay.chronos_engine:
+                try:
+                    self.overlay.chronos_engine.start()
+                    log_debug("LAUNCHPAD", "Started Chronos stream timers.")
+                except Exception as e:
+                    log_debug("LAUNCHPAD", f"Chronos start error: {e}")
+        else:
+            log_debug("LAUNCHPAD", "Skipping Chronos start (launch option unchecked).")
+
+        # 3. Start Rotating Trivia Cycler (if option enabled)
+        start_trivia = self.chk_launch_trivia.isChecked() if hasattr(self, "chk_launch_trivia") else True
+        if start_trivia:
+            if hasattr(self.overlay, "cycler_engine") and self.overlay.cycler_engine:
+                try:
+                    self.overlay.cycler_engine.start()
+                    log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
+                except Exception as e:
+                    log_debug("LAUNCHPAD", f"Cycler start error: {e}")
+        else:
+            log_debug("LAUNCHPAD", "Skipping Trivia Cycler start (launch option unchecked).")
+
+        # 4. Flash temporary green confirmation border
+        if hasattr(self.overlay, "flash_temporary_alert"):
+            self.overlay.flash_temporary_alert(duration_ms=2000, color=QColor("#22c55e"))
+
+        # 5. Play chime
+        if hasattr(self.overlay, "soundboard_engine") and self.overlay.soundboard_engine:
+            try:
+                self.overlay.soundboard_engine.play_marker_chime()
+            except Exception:
+                pass
+
+        # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
+        if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
+            if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
+                self.overlay.dispatch_discord_webhook(force=False)
+
+        self._set_live_state(True)
+        if hasattr(self.overlay, "show_hud_toast"):
+            self.overlay.show_hud_toast("🚀 STREAM LAUNCH INITIATED! Good luck with your broadcast!", True)
 
     def _set_live_state(self, is_live: bool, stop_timers: bool = True):
         """Updates internal state, status indicator, button style, and optionally stops timers."""

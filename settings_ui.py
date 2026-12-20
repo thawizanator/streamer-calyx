@@ -1411,6 +1411,15 @@ class SystemTab(QWidget):
         self.chk_start_on_boot.toggled.connect(self.on_start_on_boot_toggled)
         lay_upd.addWidget(self.chk_start_on_boot)
 
+        self.chk_auto_launch_broadcast = QCheckBox("Automatically open Streamlabs / OBS Studio on 'Go for Launch' if not running")
+        self.chk_auto_launch_broadcast.setToolTip(
+            "When enabled, clicking Go for Launch will automatically open Streamlabs Desktop or OBS Studio "
+            "without prompting and wait until it is ready before starting the broadcast."
+        )
+        self.chk_auto_launch_broadcast.setChecked(getattr(self.main_win.overlay, "auto_launch_broadcast_app", False))
+        self.chk_auto_launch_broadcast.toggled.connect(self.on_auto_launch_broadcast_toggled)
+        lay_upd.addWidget(self.chk_auto_launch_broadcast)
+
         layout.addWidget(grp_upd)
 
         # Group 2: Appearance & Theme
@@ -1842,6 +1851,14 @@ class SystemTab(QWidget):
     def on_start_on_boot_toggled(self, checked):
         if hasattr(self.main_win.overlay, "set_start_on_boot"):
             self.main_win.overlay.set_start_on_boot(checked)
+
+    def on_auto_launch_broadcast_toggled(self, checked):
+        if hasattr(self.main_win.overlay, "set_auto_launch_broadcast_app"):
+            self.main_win.overlay.set_auto_launch_broadcast_app(checked)
+        elif self.main_win.overlay:
+            self.main_win.overlay.auto_launch_broadcast_app = bool(checked)
+            if hasattr(self.main_win.overlay, "save_settings"):
+                self.main_win.overlay.save_settings()
 
     def on_debug_toggled(self, checked):
         if hasattr(self.main_win.overlay, "set_debug_mode"):

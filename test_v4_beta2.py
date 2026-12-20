@@ -772,6 +772,58 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
         finally:
             wiz.deleteLater()
 
+    def test_launchpad_prompts_or_auto_opens_broadcast_app_and_waits_until_ready(self):
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        from stream_launch_tab import StreamLaunchTab
+
+        app = QApplication.instance() or QApplication([])
+        ov = _DummyOverlay()
+        ov.auto_launch_broadcast_app = False
+        ov.chronos_engine = None
+        ov.cycler_engine = None
+        ov.soundboard_engine = None
+        ov.auto_clip_engine = None
+        ov.moments_logger = None
+
+        with patch("stream_launch_tab.get_streamlabs_client") as mock_get_slobs:
+            sl = MagicMock()
+            sl.is_connected.return_value = False
+            mock_get_slobs.return_value = sl
+
+            sw = _DummySettingsWin(ov)
+            tab = StreamLaunchTab(sw)
+            try:
+                # 1. Prompt mode: user declines -> launch must NOT proceed
+                with patch.object(tab, "_find_broadcast_app_executable", return_value="C:/SLOBS/Streamlabs Desktop.exe"), \
+                     patch.object(tab, "_is_broadcast_process_running", return_value=False), \
+                     patch("stream_launch_tab.QMessageBox.question", return_value=QMessageBox.StandardButton.No) as mock_q, \
+                     patch.object(tab, "_execute_launch_sequence") as mock_exec:
+                    tab._on_master_launch_clicked()
+                    mock_q.assert_called_once()
+                    mock_exec.assert_not_called()
+
+                # 2. Auto-launch mode: opens app without prompting and waits until scenes ready
+                ov.auto_launch_broadcast_app = True
+                with patch.object(tab, "_find_broadcast_app_executable", return_value="C:/SLOBS/Streamlabs Desktop.exe"), \
+                     patch.object(tab, "_is_broadcast_process_running", return_value=False), \
+                     patch("subprocess.Popen") as mock_popen, \
+                     patch("stream_launch_tab.QMessageBox.question") as mock_q2, \
+                     patch.object(tab, "_execute_launch_sequence") as mock_exec:
+                    tab._on_master_launch_clicked()
+                    mock_q2.assert_not_called()
+                    mock_popen.assert_called_once()
+                    mock_exec.assert_not_called()  # Still waiting!
+
+                    # Simulate SLOBS becoming connected & returning scenes
+                    sl.is_connected.return_value = True
+                    sl.fetch_scenes.return_value = [{"name": "In-Game"}]
+                    tab._poll_broadcast_app_ready()
+                    mock_exec.assert_called_once()
+            finally:
+                if hasattr(tab, "_wait_broadcast_timer") and tab._wait_broadcast_timer:
+                    tab._wait_broadcast_timer.stop()
+                tab.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
