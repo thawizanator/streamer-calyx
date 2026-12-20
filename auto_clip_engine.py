@@ -205,6 +205,8 @@ class AutoClipEngine(QObject):
         self.slobs_client = get_streamlabs_client()
         if self.slobs_client:
             self.slobs_client.scene_switched.connect(self._on_scene_switched)
+            self.slobs_client.streaming_status_changed.connect(self._on_broadcast_state_changed)
+            self.slobs_client.recording_status_changed.connect(self._on_broadcast_state_changed)
 
         # Start listening if enabled
         if self.enabled:
@@ -263,6 +265,11 @@ class AutoClipEngine(QObject):
             self.status_changed.emit("Paused (Streamer Mode disabled)", False)
             return
 
+        if not self.is_broadcast_active():
+            log_debug("AUTOCLIP", "Audio capture on standby: OBS/SLOBS is not open and live/recording.")
+            self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
+            return
+
         # Check scene scoping
         if not self.is_scene_active():
             self._scene_paused = True
@@ -315,8 +322,46 @@ class AutoClipEngine(QObject):
             self.stop_audio_capture()
             self.status_changed.emit("Paused (Streamer Mode disabled)", False)
         else:
-            if self.enabled and self.is_scene_active():
+            if self.enabled and self.is_broadcast_active() and self.is_scene_active():
                 self.start_audio_capture()
+            elif self.enabled and not self.is_broadcast_active():
+                self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
+
+    def is_broadcast_active(self) -> bool:
+        """Returns True only when OBS/SLOBS is connected and actively live or recording."""
+        sc = getattr(self, "slobs_client", None)
+        if not sc or not sc.is_connected():
+            return False
+        try:
+            st = str(sc.get_streaming_status() or "").strip().lower() if hasattr(sc, "get_streaming_status") else "offline"
+        except Exception:
+            st = "offline"
+        try:
+            rec = str(sc.get_recording_status() or "").strip().lower() if hasattr(sc, "get_recording_status") else "offline"
+        except Exception:
+            rec = "offline"
+        return (st in ("live", "starting")) or (rec in ("recording", "starting"))
+
+    def _on_broadcast_state_changed(self, _status: str = ""):
+        """Activates or pauses Auto-Clip audio capture when live/recording state changes."""
+        if not self.enabled or not getattr(self, "streamer_mode", False):
+            return
+
+        if not self.is_broadcast_active():
+            self.stop_audio_capture()
+            self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
+            return
+        if self.is_broadcast_active():
+            if self.is_scene_active():
+                self._scene_paused = False
+                if not self._sample_timer.isActive() or not self.audio_source:
+                    self.start_audio_capture()
+            else:
+                self._scene_paused = True
+                self.status_changed.emit(f"Paused (Scene '{self._current_scene_name}')", False)
+        else:
+            self.stop_audio_capture()
+            self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
 
     # ------------------ Scene Scoping ------------------
 
@@ -329,6 +374,11 @@ class AutoClipEngine(QObject):
         log_debug("AUTOCLIP", f"Scene switched to '{resolved_name}' (ID: '{scene_id}') | Auto-Clip Allowed={is_active}")
 
         if not self.enabled or not getattr(self, "streamer_mode", False):
+            return
+
+        if not self.is_broadcast_active():
+            self.stop_audio_capture()
+            self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
             return
 
         if is_active:
@@ -863,7 +913,9 @@ class AutoClipEngine(QObject):
         os.makedirs(self.logs_dir, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         suffix = f"_{label.strip()}" if label and label.strip() else ""
-        self.log_file_path = os.path.join(self.logs_dir, f"stream_clips_{stamp}{suffix}.txt")
+        session_dir = os.path.join(self.logs_dir, f"session_{stamp}{suffix}")
+        os.makedirs(session_dir, exist_ok=True)
+        self.log_file_path = os.path.join(session_dir, f"stream_clips_{stamp}{suffix}.txt")
         self.session_json_path = os.path.splitext(self.log_file_path)[0] + ".json"
         log_debug("AUTOCLIP", f"Started new session clip log: {self.log_file_path}")
 

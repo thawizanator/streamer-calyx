@@ -940,18 +940,20 @@ class AutoClipTab(QWidget):
         if filt in ("All Session Logs", "Auto-Clip Logs"):
             clip_dir = os.path.join(app_dir, "clip_logs")
             if os.path.isdir(clip_dir):
-                for fn in os.listdir(clip_dir):
-                    if fn.lower().endswith(".txt"):
-                        candidates.append(("Clip Log", os.path.join(clip_dir, fn)))
+                for root, _dirs, files in os.walk(clip_dir):
+                    for fn in files:
+                        if fn.lower().endswith(".txt"):
+                            candidates.append(("Clip Log", os.path.join(root, fn)))
             legacy_clip = os.path.join(app_dir, "cooldown_clips.txt")
             if os.path.isfile(legacy_clip):
                 candidates.append(("Legacy Clip", legacy_clip))
         if filt in ("All Session Logs", "Moments Logs"):
             mom_dir = os.path.join(app_dir, "moments_logs")
             if os.path.isdir(mom_dir):
-                for fn in os.listdir(mom_dir):
-                    if fn.lower().endswith(".txt"):
-                        candidates.append(("Moments", os.path.join(mom_dir, fn)))
+                for root, _dirs, files in os.walk(mom_dir):
+                    for fn in files:
+                        if fn.lower().endswith(".txt"):
+                            candidates.append(("Moments", os.path.join(root, fn)))
             legacy_mom = os.path.join(app_dir, "recording_moments.txt")
             if os.path.isfile(legacy_mom):
                 candidates.append(("Legacy Moments", legacy_mom))
@@ -1422,8 +1424,12 @@ class AutoClipTab(QWidget):
 
     def _on_replay_dir_changed(self):
         d = self.txt_replay_dir.text().strip()
-        self.engine.replay_dir = d
-        self.clip_vault.set_replay_dir(d, self.chk_auto_rename.isChecked())
+        overlay = getattr(self.main_win, "overlay", None) if self.main_win else None
+        if overlay and hasattr(overlay, "set_clip_vault_dir"):
+            overlay.set_clip_vault_dir(d, save=False)
+        else:
+            self.engine.replay_dir = d
+            self.clip_vault.set_replay_dir(d, self.chk_auto_rename.isChecked())
         self.settings_changed.emit()
 
     def _on_auto_rename_toggled(self, checked: bool):

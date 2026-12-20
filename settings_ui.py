@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QL
                              QComboBox, QPushButton, QSlider, QColorDialog, 
                              QMessageBox, QLineEdit, QTabWidget, QCheckBox, 
                              QGroupBox, QProgressBar, QDialog, QButtonGroup, 
-                             QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu)
+                             QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu, QFileDialog)
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QKeySequence, QShortcut, QGuiApplication
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -1422,6 +1422,22 @@ class SystemTab(QWidget):
 
         layout.addWidget(grp_upd)
 
+        # Group 1b: Clip Vault Storage
+        grp_vault = QGroupBox("Clip Vault && Replay Buffer Folder")
+        lay_vault = QVBoxLayout(grp_vault)
+        lay_vault.setSpacing(5)
+        vault_row = QHBoxLayout()
+        vault_row.addWidget(QLabel("Clip Vault Folder:"))
+        self.txt_clip_vault_dir = QLineEdit(getattr(self.main_win.overlay, "clip_vault_dir", "") or "")
+        self.txt_clip_vault_dir.setPlaceholderText("Select OBS / Streamlabs Replay Buffer & Clip Vault folder...")
+        self.txt_clip_vault_dir.editingFinished.connect(self.on_clip_vault_dir_changed)
+        vault_row.addWidget(self.txt_clip_vault_dir, 1)
+        self.btn_browse_clip_vault = QPushButton("📂 Browse...")
+        self.btn_browse_clip_vault.clicked.connect(self.on_browse_clip_vault)
+        vault_row.addWidget(self.btn_browse_clip_vault)
+        lay_vault.addLayout(vault_row)
+        layout.addWidget(grp_vault)
+
         # Group 2: Appearance & Theme
         grp_theme = QGroupBox("Interface Appearance && Theme")
         lay_theme = QVBoxLayout(grp_theme)
@@ -1857,6 +1873,23 @@ class SystemTab(QWidget):
             self.main_win.overlay.set_auto_launch_broadcast_app(checked)
         elif self.main_win.overlay:
             self.main_win.overlay.auto_launch_broadcast_app = bool(checked)
+            if hasattr(self.main_win.overlay, "save_settings"):
+                self.main_win.overlay.save_settings()
+
+    def on_browse_clip_vault(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "Select Clip Vault / Replay Buffer Folder", self.txt_clip_vault_dir.text().strip()
+        )
+        if d:
+            self.txt_clip_vault_dir.setText(d)
+            self.on_clip_vault_dir_changed()
+
+    def on_clip_vault_dir_changed(self):
+        d = self.txt_clip_vault_dir.text().strip()
+        if hasattr(self.main_win.overlay, "set_clip_vault_dir"):
+            self.main_win.overlay.set_clip_vault_dir(d, save=True)
+        elif self.main_win.overlay:
+            self.main_win.overlay.clip_vault_dir = d
             if hasattr(self.main_win.overlay, "save_settings"):
                 self.main_win.overlay.save_settings()
 

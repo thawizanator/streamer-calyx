@@ -785,6 +785,8 @@ class SetupWizardDialog(QDialog):
         cur_rep = ""
         if self.settings_win and hasattr(self.settings_win, "tab_autoclip") and hasattr(self.settings_win.tab_autoclip, "clip_vault"):
             cur_rep = getattr(self.settings_win.tab_autoclip.clip_vault, "replay_dir", "") or ""
+        if not cur_rep and self.overlay:
+            cur_rep = getattr(self.overlay, "clip_vault_dir", "") or ""
         self.txt_wiz_replay_dir = QLineEdit(cur_rep)
         self.txt_wiz_replay_dir.setPlaceholderText("Optional OBS/SLOBS Replay Folder...")
         rep_row.addWidget(self.txt_wiz_replay_dir, 1)
@@ -825,7 +827,12 @@ class SetupWizardDialog(QDialog):
         form.addRow("Soundboard Output:", out_row)
 
         rep_row = QHBoxLayout()
-        self.txt_cr_replay_dir = QLineEdit()
+        cur_cr_rep = ""
+        if self.settings_win and hasattr(self.settings_win, "tab_autoclip") and hasattr(self.settings_win.tab_autoclip, "clip_vault"):
+            cur_cr_rep = getattr(self.settings_win.tab_autoclip.clip_vault, "replay_dir", "") or ""
+        if not cur_cr_rep and self.overlay:
+            cur_cr_rep = getattr(self.overlay, "clip_vault_dir", "") or ""
+        self.txt_cr_replay_dir = QLineEdit(cur_cr_rep)
         self.txt_cr_replay_dir.setPlaceholderText("OBS / SLOBS Replay / Videos Folder...")
         rep_row.addWidget(self.txt_cr_replay_dir, 1)
         btn_browse = QPushButton("📂 Browse...")
@@ -1458,10 +1465,13 @@ class SetupWizardDialog(QDialog):
                     if sb_eng is not None and out_dev is not None:
                         sb_eng.set_output_device(out_dev)
                     rep_dir = self.txt_wiz_replay_dir.text().strip()
-                    if rep_dir and self.settings_win and hasattr(self.settings_win, "tab_autoclip"):
-                        cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
-                        if cv:
-                            cv.set_replay_dir(rep_dir)
+                    if rep_dir:
+                        if self.overlay and hasattr(self.overlay, "set_clip_vault_dir"):
+                            self.overlay.set_clip_vault_dir(rep_dir, save=False)
+                        elif self.settings_win and hasattr(self.settings_win, "tab_autoclip"):
+                            cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
+                            if cv:
+                                cv.set_replay_dir(rep_dir)
 
                     # Co-Host Remote Director / Bouncer Gate
                     ds = dict(getattr(self.overlay, "director_settings", {}) or {})
@@ -1529,7 +1539,12 @@ class SetupWizardDialog(QDialog):
                         cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
                         if cv:
                             cv.auto_rename = self.chk_cr_autorename.isChecked()
-                            if rep_dir:
+                    if rep_dir:
+                        if self.overlay and hasattr(self.overlay, "set_clip_vault_dir"):
+                            self.overlay.set_clip_vault_dir(rep_dir, save=False)
+                        elif self.settings_win and hasattr(self.settings_win, "tab_autoclip"):
+                            cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
+                            if cv:
                                 cv.set_replay_dir(rep_dir)
 
                 elif role == "director":

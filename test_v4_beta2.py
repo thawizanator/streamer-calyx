@@ -834,6 +834,10 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             eng.enabled = True
             eng.streamer_mode = True
             eng.active_scenes = ["In-Game", "Banter"]
+            eng.slobs_client = MagicMock()
+            eng.slobs_client.is_connected.return_value = True
+            eng.slobs_client.get_streaming_status.return_value = "live"
+            eng.slobs_client.get_recording_status.return_value = "offline"
 
             # 1. Switch to non-active scene -> paused
             eng._on_scene_switched("sc_start", "Stream Starting")
@@ -909,6 +913,126 @@ class TestSetupWizardRoutes(unittest.TestCase):
         self.assertEqual(ov.director_subrole, "chat_mod")
         self.assertEqual(ov.twitch_channel, "friendly_streamer")
         self.assertEqual(sw.last_view_idx, 3)
+
+
+class TestAutoClipAndVaultFeatures(unittest.TestCase):
+    def test_wheel_scroll_guard_blocks_focused_combo_when_popup_closed(self):
+        from PyQt6.QtWidgets import QScrollArea, QWidget, QVBoxLayout, QComboBox
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtCore import QPointF, Qt
+        from main import WheelScrollGuard
+
+        sa = QScrollArea()
+        container = QWidget()
+        lay = QVBoxLayout(container)
+        combo = QComboBox()
+        combo.addItems(["Mic A", "Mic B", "Mic C"])
+        combo.setCurrentIndex(0)
+        lay.addWidget(combo)
+        sa.setWidget(container)
+        sa.show()
+        combo.setFocus()
+
+        guard = WheelScrollGuard(sa)
+        ev = QWheelEvent(
+            QPointF(10, 10),
+            QPointF(10, 10),
+            QPointF(0, 0).toPoint(),
+            QPointF(0, -120).toPoint(),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        blocked = guard.eventFilter(combo, ev)
+        self.assertTrue(blocked)
+        self.assertEqual(combo.currentIndex(), 0)
+        sa.close()
+        sa.deleteLater()
+
+    def test_autoclip_broadcast_active_gate(self):
+        from auto_clip_engine import AutoClipEngine
+
+        with patch("auto_clip_engine.get_streamlabs_client", return_value=None):
+            eng = AutoClipEngine()
+        try:
+            eng.enabled = True
+            eng.streamer_mode = True
+            self.assertFalse(eng.is_broadcast_active())
+
+            sc = MagicMock()
+            sc.is_connected.return_value = False
+            sc.get_streaming_status.return_value = "live"
+            sc.get_recording_status.return_value = "offline"
+            eng.slobs_client = sc
+            self.assertFalse(eng.is_broadcast_active())
+
+            sc.is_connected.return_value = True
+            sc.get_streaming_status.return_value = "offline"
+            sc.get_recording_status.return_value = "offline"
+            self.assertFalse(eng.is_broadcast_active())
+
+            eng.start_audio_capture()
+            self.assertIsNone(eng.audio_source)
+
+            sc.get_streaming_status.return_value = "live"
+            self.assertTrue(eng.is_broadcast_active())
+
+            sc.get_streaming_status.return_value = "offline"
+            sc.get_recording_status.return_value = "recording"
+            self.assertTrue(eng.is_broadcast_active())
+        finally:
+            eng.stop_audio_capture()
+            eng.deleteLater()
+
+    def test_per_session_log_subfolders(self):
+        import tempfile
+        import shutil
+        from auto_clip_engine import AutoClipEngine
+        from moments_logger import MomentsLogger
+
+        tmp = tempfile.mkdtemp(prefix="calyx_sess_logs_")
+        try:
+            with patch("auto_clip_engine.get_streamlabs_client", return_value=None):
+                eng = AutoClipEngine()
+            eng.logs_dir = os.path.join(tmp, "clip_logs")
+            eng._last_session_rotate_ts = 0.0
+            eng.start_new_session_log("stream")
+            self.assertIn(os.path.join("clip_logs", "session_"), eng.log_file_path)
+            self.assertTrue(os.path.isdir(os.path.dirname(eng.log_file_path)))
+            eng._log_clip_to_file("test clip marker")
+            self.assertTrue(os.path.isfile(eng.log_file_path))
+            eng.deleteLater()
+
+            ml = MomentsLogger(tmp)
+            ml.reset_session()
+            self.assertIn(os.path.join("moments_logs", "session_"), ml.txt_path)
+            self.assertTrue(os.path.isdir(os.path.dirname(ml.txt_path)))
+            self.assertIn(os.path.join("moments_logs", "session_"), ml.json_path)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_clip_vault_dir_sync_across_tabs(self):
+        from PyQt6.QtWidgets import QLineEdit
+        from main import RedBorderOverlay
+
+        ov = RedBorderOverlay.__new__(RedBorderOverlay)
+        ov.clip_vault_dir = ""
+        ov.auto_clip_engine = MagicMock()
+        ov.settings_window = MagicMock()
+        ov.settings_window.tab_system = MagicMock()
+        ov.settings_window.tab_system.txt_clip_vault_dir = QLineEdit()
+        ov.settings_window.tab_autoclip = MagicMock()
+        ov.settings_window.tab_autoclip.txt_replay_dir = QLineEdit()
+        ov.settings_window.tab_autoclip.chk_auto_rename.isChecked.return_value = True
+        ov.settings_window.tab_autoclip.clip_vault = MagicMock()
+
+        RedBorderOverlay.set_clip_vault_dir(ov, "D:/Clips/Vault", save=False)
+        self.assertEqual(ov.clip_vault_dir, "D:/Clips/Vault")
+        self.assertEqual(ov.auto_clip_engine.replay_dir, "D:/Clips/Vault")
+        self.assertEqual(ov.settings_window.tab_system.txt_clip_vault_dir.text(), "D:/Clips/Vault")
+        self.assertEqual(ov.settings_window.tab_autoclip.txt_replay_dir.text(), "D:/Clips/Vault")
+        ov.settings_window.tab_autoclip.clip_vault.set_replay_dir.assert_called_with("D:/Clips/Vault", True)
 
 
 if __name__ == "__main__":

@@ -40,16 +40,20 @@ class MomentsLogger(QObject):
         self.logs_dir = os.path.join(self.app_dir, "moments_logs")
         os.makedirs(self.logs_dir, exist_ok=True)
         stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        self.txt_path = os.path.join(self.logs_dir, f"moments_{stamp}.txt")
-        self.json_path = os.path.join(self.logs_dir, f"moments_{stamp}.json")
+        session_dir = os.path.join(self.logs_dir, f"session_{stamp}")
+        os.makedirs(session_dir, exist_ok=True)
+        self.txt_path = os.path.join(session_dir, f"moments_{stamp}.txt")
+        self.json_path = os.path.join(session_dir, f"moments_{stamp}.json")
         self.session_start_ts: float = time.time()
 
     def reset_session(self):
-        """Starts a fresh timestamped moments log file and resets the elapsed session clock."""
+        """Starts a fresh timestamped moments log folder/file and resets the elapsed session clock."""
         self.session_start_ts = time.time()
         stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        self.txt_path = os.path.join(self.logs_dir, f"moments_{stamp}.txt")
-        self.json_path = os.path.join(self.logs_dir, f"moments_{stamp}.json")
+        session_dir = os.path.join(self.logs_dir, f"session_{stamp}")
+        os.makedirs(session_dir, exist_ok=True)
+        self.txt_path = os.path.join(session_dir, f"moments_{stamp}.txt")
+        self.json_path = os.path.join(session_dir, f"moments_{stamp}.json")
         log_debug("MOMENTS", f"Started new session moments log: {self.txt_path}")
 
     def _format_elapsed(self, seconds: float) -> str:
