@@ -1034,6 +1034,52 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         self.assertEqual(ov.settings_window.tab_autoclip.txt_replay_dir.text(), "D:/Clips/Vault")
         ov.settings_window.tab_autoclip.clip_vault.set_replay_dir.assert_called_with("D:/Clips/Vault", True)
 
+    def test_launchpad_auto_starts_chronos_and_cycler_without_grace_reset(self):
+        from stream_launch_tab import StreamLaunchTab
+
+        ov = _DummyOverlay()
+        ov.chronos_engine = MagicMock()
+        ov.cycler_engine = MagicMock()
+        ov.launch_start_chrono = True
+        ov.launch_start_trivia = True
+        ov.soundboard_engine = None
+
+        sl = MagicMock()
+        sl.is_connected.return_value = True
+        sl.get_streaming_status.return_value = "offline"
+        sl.fetch_scenes.return_value = [{"name": "In-Game"}]
+
+        with patch("stream_launch_tab.get_streamlabs_client", return_value=sl):
+            sw = _DummySettingsWin(ov)
+            tab = StreamLaunchTab(sw)
+            try:
+                tab.chk_launch_chrono.setChecked(True)
+                tab.chk_launch_trivia.setChecked(True)
+
+                # 1. Execute launch while SLOBS is still offline (connecting)
+                tab._execute_launch_sequence()
+                ov.chronos_engine.start.assert_called_once()
+                ov.cycler_engine.start.assert_called_once()
+                self.assertTrue(tab._is_live)
+
+                # 2. Telemetry / offline event during launch grace period must NOT stop timers
+                tab.refresh_telemetry()
+                tab._on_slobs_streaming_status("offline")
+                self.assertTrue(tab._is_live)
+                ov.chronos_engine.stop.assert_not_called()
+                ov.cycler_engine.stop.assert_not_called()
+
+                # 3. External live transition from standby must also start Chronos & Cycler
+                tab.reset_to_standby(stop_timers=True)
+                ov.chronos_engine.start.reset_mock()
+                ov.cycler_engine.start.reset_mock()
+                tab._on_slobs_streaming_status("live")
+                self.assertTrue(tab._is_live)
+                ov.chronos_engine.start.assert_called_once()
+                ov.cycler_engine.start.assert_called_once()
+            finally:
+                tab.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

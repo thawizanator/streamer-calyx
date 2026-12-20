@@ -597,12 +597,15 @@ class StreamLaunchTab(QWidget):
                 if hasattr(self.slobs_client, "get_streaming_status"):
                     slobs_status = self.slobs_client.get_streaming_status()
                     if slobs_status in ["offline", "ended"] and self._is_live:
-                        log_debug("LAUNCHPAD", "Watchdog detected SLOBS stream offline. Auto-resetting Go for Launch to Standby.")
-                        self.reset_to_standby(stop_timers=True)
+                        import time as _t
+                        if slobs_status == "ended" or _t.time() >= getattr(self, "_launch_grace_until", 0.0):
+                            log_debug("LAUNCHPAD", "Watchdog detected SLOBS stream offline. Auto-resetting Go for Launch to Standby.")
+                            self.reset_to_standby(stop_timers=True)
                     elif slobs_status == "live" and not self._is_live:
                         import time as _t
                         if _t.time() >= getattr(self, "_standby_grace_until", 0.0):
                             log_debug("LAUNCHPAD", "Watchdog detected active SLOBS broadcast. Auto-updating Go for Launch to Active.")
+                            self._start_launch_automation_tools()
                             self._set_live_state(True)
             else:
                 self.lbl_chk_slobs.setText("• 📡 Streamlabs Desktop: <b style='color: #ef4444;'>Disconnected / Not Running</b>")
@@ -950,8 +953,36 @@ class StreamLaunchTab(QWidget):
                         pass
                 self.reset_to_standby(stop_timers=True)
 
+    def _start_launch_automation_tools(self):
+        """Starts Chronos and Trivia/Text Cycler if their Launchpad auto-start options are enabled."""
+        if not self.overlay:
+            return
+        start_chrono = self.chk_launch_chrono.isChecked() if hasattr(self, "chk_launch_chrono") else getattr(self.overlay, "launch_start_chrono", True)
+        if start_chrono:
+            if hasattr(self.overlay, "chronos_engine") and self.overlay.chronos_engine:
+                try:
+                    self.overlay.chronos_engine.start()
+                    log_debug("LAUNCHPAD", "Started Chronos stream timers.")
+                except Exception as e:
+                    log_debug("LAUNCHPAD", f"Chronos start error: {e}")
+        else:
+            log_debug("LAUNCHPAD", "Skipping Chronos start (launch option unchecked).")
+
+        start_trivia = self.chk_launch_trivia.isChecked() if hasattr(self, "chk_launch_trivia") else getattr(self.overlay, "launch_start_trivia", True)
+        if start_trivia:
+            if hasattr(self.overlay, "cycler_engine") and self.overlay.cycler_engine:
+                try:
+                    self.overlay.cycler_engine.start()
+                    log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
+                except Exception as e:
+                    log_debug("LAUNCHPAD", f"Cycler start error: {e}")
+        else:
+            log_debug("LAUNCHPAD", "Skipping Trivia Cycler start (launch option unchecked).")
+
     def _execute_launch_sequence(self):
         # Trigger Launch!
+        import time as _t
+        self._launch_grace_until = _t.time() + 15.0
         log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
 
         # Rotate Auto-Clip & Moments logs for this new stream session
@@ -985,29 +1016,8 @@ class StreamLaunchTab(QWidget):
         else:
             log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
 
-        # 2. Start Chronos Timers (if option enabled)
-        start_chrono = self.chk_launch_chrono.isChecked() if hasattr(self, "chk_launch_chrono") else True
-        if start_chrono:
-            if hasattr(self.overlay, "chronos_engine") and self.overlay.chronos_engine:
-                try:
-                    self.overlay.chronos_engine.start()
-                    log_debug("LAUNCHPAD", "Started Chronos stream timers.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Chronos start error: {e}")
-        else:
-            log_debug("LAUNCHPAD", "Skipping Chronos start (launch option unchecked).")
-
-        # 3. Start Rotating Trivia Cycler (if option enabled)
-        start_trivia = self.chk_launch_trivia.isChecked() if hasattr(self, "chk_launch_trivia") else True
-        if start_trivia:
-            if hasattr(self.overlay, "cycler_engine") and self.overlay.cycler_engine:
-                try:
-                    self.overlay.cycler_engine.start()
-                    log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Cycler start error: {e}")
-        else:
-            log_debug("LAUNCHPAD", "Skipping Trivia Cycler start (launch option unchecked).")
+        # 2 & 3. Start Chronos Timers and Rotating Trivia Cycler (if options enabled)
+        self._start_launch_automation_tools()
 
         # 4. Flash temporary green confirmation border
         if hasattr(self.overlay, "flash_temporary_alert"):
@@ -1094,13 +1104,16 @@ class StreamLaunchTab(QWidget):
         log_debug("LAUNCHPAD", f"Received SLOBS streaming status event: '{status}'")
         if status in ["offline", "ended"]:
             if self._is_live:
-                log_debug("LAUNCHPAD", "Stream broadcast ended in Streamlabs Desktop. Auto-resetting Launchpad to Standby.")
-                self.reset_to_standby(stop_timers=True)
-                if hasattr(self.overlay, "show_hud_toast"):
-                    self.overlay.show_hud_toast("⏹️ Stream broadcast ended in Streamlabs. Launchpad returned to Standby.", False)
+                import time as _t
+                if status == "ended" or _t.time() >= getattr(self, "_launch_grace_until", 0.0):
+                    log_debug("LAUNCHPAD", "Stream broadcast ended in Streamlabs Desktop. Auto-resetting Launchpad to Standby.")
+                    self.reset_to_standby(stop_timers=True)
+                    if hasattr(self.overlay, "show_hud_toast"):
+                        self.overlay.show_hud_toast("⏹️ Stream broadcast ended in Streamlabs. Launchpad returned to Standby.", False)
         elif status == "live":
             if not self._is_live:
                 log_debug("LAUNCHPAD", "Stream broadcast detected LIVE in Streamlabs Desktop. Updating Launchpad state.")
+                self._start_launch_automation_tools()
                 self._set_live_state(True)
 
     def _init_deorbit_wiring(self):
