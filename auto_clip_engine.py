@@ -9,7 +9,7 @@ from datetime import datetime
 import numpy as np
 
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer, QIODevice
-from PyQt6.QtMultimedia import QMediaDevices, QAudioSource, QAudioFormat, QAudioDevice
+from PyQt6.QtMultimedia import QAudio, QMediaDevices, QAudioSource, QAudioFormat, QAudioDevice
 
 try:
     from debug_logger import log_debug
@@ -200,6 +200,8 @@ class AutoClipEngine(QObject):
         self._current_scene_name = ""
         self._current_scene_id = ""
         self._scene_paused = False
+        self._last_audio_bytes_ts = 0.0
+        self._last_capture_restart_ts = 0.0
         self.slobs_client = get_streamlabs_client()
         if self.slobs_client:
             self.slobs_client.scene_switched.connect(self._on_scene_switched)
@@ -283,6 +285,7 @@ class AutoClipEngine(QObject):
         try:
             self.audio_source = QAudioSource(device, fmt, self)
             self.audio_io = self.audio_source.start()
+            self._last_audio_bytes_ts = time.time()
             self._sample_timer.start()
             dev_label = device.description()
             log_debug("AUTOCLIP", f"Audio capture active on: {dev_label} ({self._sample_rate}Hz, {self._channels}ch)")
@@ -329,11 +332,16 @@ class AutoClipEngine(QObject):
             return
 
         if is_active:
+            was_paused = getattr(self, "_scene_paused", False)
             self._scene_paused = False
             dev_label = self.current_device.description() if self.current_device else "Active"
             self.status_changed.emit(f"Active ({dev_label})", True)
-            if not self._sample_timer.isActive() or not self.audio_source:
-                self.start_audio_capture()
+            stale = (time.time() - getattr(self, "_last_audio_bytes_ts", 0.0)) > 3.0
+            not_active = (not self.audio_source) or (
+                hasattr(self.audio_source, "state") and self.audio_source.state() != QAudio.State.ActiveState
+            )
+            if was_paused or not self._sample_timer.isActive() or not_active or stale:
+                self.restart_audio_capture()
         else:
             self._scene_paused = True
             self.status_changed.emit(f"Paused (Scene '{resolved_name}')", False)
@@ -371,7 +379,20 @@ class AutoClipEngine(QObject):
                 return
 
             if not raw_bytes:
+                now = time.time()
+                if (
+                    not getattr(self, "_scene_paused", False)
+                    and self.enabled
+                    and getattr(self, "streamer_mode", False)
+                    and (now - getattr(self, "_last_audio_bytes_ts", 0.0)) > 5.0
+                    and (now - getattr(self, "_last_capture_restart_ts", 0.0)) > 10.0
+                ):
+                    self._last_capture_restart_ts = now
+                    log_debug("AUTOCLIP", "Audio stream stalled (0 bytes for >5s); restarting audio capture...")
+                    self.restart_audio_capture()
                 return
+
+            self._last_audio_bytes_ts = time.time()
 
             # If paused by scene filter, drain buffer to prevent overflow, show 0 level and skip triggers
             if getattr(self, "_scene_paused", False):

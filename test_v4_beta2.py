@@ -824,6 +824,40 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
                     tab._wait_broadcast_timer.stop()
                 tab.deleteLater()
 
+    def test_autoclip_restarts_capture_on_scene_resume_and_stall(self):
+        import time as _time
+        from auto_clip_engine import AutoClipEngine
+
+        with patch("auto_clip_engine.get_streamlabs_client", return_value=None):
+            eng = AutoClipEngine()
+        try:
+            eng.enabled = True
+            eng.streamer_mode = True
+            eng.active_scenes = ["In-Game", "Banter"]
+
+            # 1. Switch to non-active scene -> paused
+            eng._on_scene_switched("sc_start", "Stream Starting")
+            self.assertTrue(eng._scene_paused)
+
+            # 2. Switch back to In-Game -> must restart audio capture even if audio_source exists
+            eng.audio_source = MagicMock()
+            with patch.object(eng, "restart_audio_capture") as mock_restart:
+                eng._on_scene_switched("sc_game", "In-Game Layout")
+                self.assertFalse(eng._scene_paused)
+                mock_restart.assert_called_once()
+
+            # 3. Simulate 0-byte stall for >5s while active -> must auto-restart
+            eng.audio_io = MagicMock()
+            eng.audio_io.readAll.return_value.data.return_value = b""
+            eng._last_audio_bytes_ts = _time.time() - 10.0
+            eng._last_capture_restart_ts = 0.0
+            with patch.object(eng, "restart_audio_capture") as mock_restart2:
+                eng._process_audio_samples()
+                mock_restart2.assert_called_once()
+        finally:
+            eng.stop_audio_capture()
+            eng.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
