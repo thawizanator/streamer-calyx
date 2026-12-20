@@ -1128,6 +1128,12 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         spin.setFocus()
         QApplication.processEvents()
         self.assertFalse(guard.eventFilter(spin, _make_wheel()))
+
+        from PyQt6.QtGui import QWindow
+        win = QWindow()
+        self.assertFalse(guard.eventFilter(win, _make_wheel()))
+        win.destroy()
+
         sa.close()
         sa.deleteLater()
 

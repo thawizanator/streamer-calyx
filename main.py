@@ -1954,7 +1954,7 @@ class WheelScrollGuard(QObject):
     def _forward_to_scroll_area(obj, event):
         from PyQt6.QtWidgets import QAbstractScrollArea
         event.ignore()
-        p = obj.parentWidget()
+        p = obj.parentWidget() if hasattr(obj, "parentWidget") else None
         while p is not None:
             if isinstance(p, QAbstractScrollArea):
                 QApplication.sendEvent(p.viewport(), event)
@@ -1963,7 +1963,9 @@ class WheelScrollGuard(QObject):
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Wheel:
-            from PyQt6.QtWidgets import QSlider, QDial, QComboBox, QAbstractSpinBox
+            from PyQt6.QtWidgets import QWidget, QSlider, QDial, QComboBox, QAbstractSpinBox
+            if not isinstance(obj, QWidget):
+                return False
             if isinstance(obj, QComboBox):
                 popup_open = bool(obj.view() and obj.view().isVisible())
                 if not popup_open:
