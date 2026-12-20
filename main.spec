@@ -86,7 +86,6 @@ excluded_modules = [
     'pkg_resources',
     'tkinter',
     'unittest',
-    'distutils',
     'keyboard',
 ]
 

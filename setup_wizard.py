@@ -785,6 +785,8 @@ class SetupWizardDialog(QDialog):
         cur_rep = ""
         if self.settings_win and hasattr(self.settings_win, "tab_autoclip") and hasattr(self.settings_win.tab_autoclip, "clip_vault"):
             cur_rep = getattr(self.settings_win.tab_autoclip.clip_vault, "replay_dir", "") or ""
+        if not cur_rep and self.overlay:
+            cur_rep = getattr(self.overlay, "clip_vault_dir", "") or ""
         self.txt_wiz_replay_dir = QLineEdit(cur_rep)
         self.txt_wiz_replay_dir.setPlaceholderText("Optional OBS/SLOBS Replay Folder...")
         rep_row.addWidget(self.txt_wiz_replay_dir, 1)
@@ -825,7 +827,12 @@ class SetupWizardDialog(QDialog):
         form.addRow("Soundboard Output:", out_row)
 
         rep_row = QHBoxLayout()
-        self.txt_cr_replay_dir = QLineEdit()
+        cur_cr_rep = ""
+        if self.settings_win and hasattr(self.settings_win, "tab_autoclip") and hasattr(self.settings_win.tab_autoclip, "clip_vault"):
+            cur_cr_rep = getattr(self.settings_win.tab_autoclip.clip_vault, "replay_dir", "") or ""
+        if not cur_cr_rep and self.overlay:
+            cur_cr_rep = getattr(self.overlay, "clip_vault_dir", "") or ""
+        self.txt_cr_replay_dir = QLineEdit(cur_cr_rep)
         self.txt_cr_replay_dir.setPlaceholderText("OBS / SLOBS Replay / Videos Folder...")
         rep_row.addWidget(self.txt_cr_replay_dir, 1)
         btn_browse = QPushButton("📂 Browse...")
@@ -1292,33 +1299,63 @@ class SetupWizardDialog(QDialog):
     def _start_wizard_twitch_oauth(self, for_mod: bool = False):
         if not self.overlay:
             return
+        btn = getattr(self, "btn_wiz_mod_tw", None) if for_mod else getattr(self, "btn_wiz_tw", None)
+        attr = "_mod_twitch_worker" if for_mod else "_twitch_worker"
+        old_worker = getattr(self, attr, None)
+        if old_worker is not None:
+            try:
+                old_worker.running = False
+                old_worker.wait(800)
+            except Exception:
+                pass
         try:
-            from settings_ui import TwitchAuthWorker, fetch_twitch_user_details
-            cid = getattr(self.overlay, "twitch_client_id", "09inz20qnc8wbc7qemz9jl6kqf8iad")
-            redir = getattr(self.overlay, "twitch_redirect_uri", "http://localhost:17563")
+            from settings_ui import TwitchAuthWorker, fetch_twitch_user_info, fetch_twitch_broadcaster_type
+            cid = (getattr(self.overlay, "twitch_client_id", "") or "").strip() or "09inz20qnc8wbc7qemz9jl6kqf8iad"
+            redir = (getattr(self.overlay, "twitch_redirect_uri", "") or "").strip() or "http://localhost:17563"
+            self.overlay.twitch_client_id = cid
+            self.overlay.twitch_redirect_uri = redir
+
+            if btn:
+                btn.setEnabled(False)
+                btn.setText("Authorizing...")
+
             worker = TwitchAuthWorker(cid, 17563, redir)
 
             def _on_tok(tok: str):
+                if btn:
+                    btn.setEnabled(True)
                 self.overlay.twitch_token = tok
-                uid, disp, login_name, btype = fetch_twitch_user_details(tok, cid)
-                self.overlay.twitch_user_id = uid
-                self.overlay.twitch_display_name = disp
-                self.overlay.twitch_login = login_name
-                self.overlay.twitch_broadcaster_type = btype
+                try:
+                    login_name, uid, disp = fetch_twitch_user_info(tok, cid)
+                    btype = fetch_twitch_broadcaster_type(tok, cid, login_name or "")
+                except Exception:
+                    login_name, uid, disp, btype = "", "", "", ""
+                self.overlay.twitch_user_id = uid or ""
+                self.overlay.twitch_display_name = disp or ""
+                self.overlay.twitch_login = login_name or ""
+                self.overlay.twitch_broadcaster_type = btype or ""
                 if not for_mod:
-                    self.overlay.twitch_channel = login_name or disp
+                    self.overlay.twitch_channel = login_name or disp or ""
                 self._refresh_wiz_twitch_ui()
                 if self.settings_win and hasattr(self.settings_win, "tab_twitch") and hasattr(self.settings_win.tab_twitch, "refresh_status"):
                     self.settings_win.tab_twitch.refresh_status()
 
+            def _on_err(err: str):
+                if btn:
+                    btn.setEnabled(True)
+                self._refresh_wiz_twitch_ui()
+                QMessageBox.warning(self, "Twitch Auth Error", str(err))
+
             worker.token_received.connect(_on_tok)
-            if for_mod:
-                self._mod_twitch_worker = worker
-            else:
-                self._twitch_worker = worker
+            worker.auth_error.connect(_on_err)
+            setattr(self, attr, worker)
             worker.start()
         except Exception as e:
+            if btn:
+                btn.setEnabled(True)
+            self._refresh_wiz_twitch_ui()
             log_debug("ERROR", f"Wizard Twitch OAuth error: {e}")
+            QMessageBox.warning(self, "Twitch Auth Error", f"Could not start Twitch login:\n{e}")
 
     def _test_slobs_conn(self):
         try:
@@ -1428,10 +1465,13 @@ class SetupWizardDialog(QDialog):
                     if sb_eng is not None and out_dev is not None:
                         sb_eng.set_output_device(out_dev)
                     rep_dir = self.txt_wiz_replay_dir.text().strip()
-                    if rep_dir and self.settings_win and hasattr(self.settings_win, "tab_autoclip"):
-                        cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
-                        if cv:
-                            cv.set_replay_dir(rep_dir)
+                    if rep_dir:
+                        if self.overlay and hasattr(self.overlay, "set_clip_vault_dir"):
+                            self.overlay.set_clip_vault_dir(rep_dir, save=False)
+                        elif self.settings_win and hasattr(self.settings_win, "tab_autoclip"):
+                            cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
+                            if cv:
+                                cv.set_replay_dir(rep_dir)
 
                     # Co-Host Remote Director / Bouncer Gate
                     ds = dict(getattr(self.overlay, "director_settings", {}) or {})
@@ -1499,7 +1539,12 @@ class SetupWizardDialog(QDialog):
                         cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
                         if cv:
                             cv.auto_rename = self.chk_cr_autorename.isChecked()
-                            if rep_dir:
+                    if rep_dir:
+                        if self.overlay and hasattr(self.overlay, "set_clip_vault_dir"):
+                            self.overlay.set_clip_vault_dir(rep_dir, save=False)
+                        elif self.settings_win and hasattr(self.settings_win, "tab_autoclip"):
+                            cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
+                            if cv:
                                 cv.set_replay_dir(rep_dir)
 
                 elif role == "director":
@@ -1576,12 +1621,39 @@ class SetupWizardDialog(QDialog):
                         if chk.isChecked() and pid not in installed_ids
                     ]
                     if to_install:
-                        w = _WizardCorePluginWorker(pm, to_install, parent=self.overlay)
-                        def _on_installed(_pid: str, ok: bool, path_or_err: str):
-                            if ok and hasattr(pm, "install_plugin_archive"):
-                                pm.install_plugin_archive(path_or_err, is_core=True)
+                        ov_ref = self.overlay
+                        sw_ref = self.settings_win
+                        if not hasattr(ov_ref, "_wizard_plugin_workers"):
+                            ov_ref._wizard_plugin_workers = []
+                        w = _WizardCorePluginWorker(pm, to_install, parent=ov_ref)
+
+                        def _on_installed(pid: str, ok: bool, path_or_err: str):
+                            if ok and hasattr(pm, "install_calyxplugin"):
+                                inst_ok, inst_msg = pm.install_calyxplugin(path_or_err)
+                                log_debug("PLUGIN" if inst_ok else "PLUGIN_ERR", f"Wizard plugin install '{pid}': {inst_msg}")
+                                try:
+                                    if os.path.exists(path_or_err):
+                                        os.remove(path_or_err)
+                                except Exception:
+                                    pass
+                                if inst_ok and sw_ref and hasattr(sw_ref, "tab_plugins"):
+                                    try:
+                                        sw_ref.tab_plugins.refresh_list()
+                                    except Exception:
+                                        pass
+                            else:
+                                log_debug("PLUGIN_ERR", f"Wizard plugin download failed '{pid}': {path_or_err}")
+
+                        def _on_worker_done(_w=w):
+                            try:
+                                if hasattr(ov_ref, "_wizard_plugin_workers") and _w in ov_ref._wizard_plugin_workers:
+                                    ov_ref._wizard_plugin_workers.remove(_w)
+                            except Exception:
+                                pass
+
                         w.finished_one.connect(_on_installed)
-                        self._plugin_workers.append(w)
+                        w.finished.connect(_on_worker_done)
+                        ov_ref._wizard_plugin_workers.append(w)
                         w.start()
 
                 if hasattr(self.overlay, "save_settings"):

@@ -610,6 +610,8 @@ class RedBorderOverlay(QMainWindow):
         self.activation_hotkey = "ctrl+add"
         self.primary_hotkey_enabled = False
         self.start_on_boot = False
+        self.auto_launch_broadcast_app = False
+        self.clip_vault_dir = ""
         self.streamer_mode = False
         self.content_creator_mode = False
         self.debug_mode = False
@@ -679,6 +681,12 @@ class RedBorderOverlay(QMainWindow):
                     self.activation_hotkey = normalize_hotkey(d.get("activation_hotkey", "ctrl+add"))
                     self.primary_hotkey_enabled = d.get("primary_hotkey_enabled", False)
                     self.start_on_boot = d.get("start_on_boot", False)
+                    self.auto_launch_broadcast_app = bool(d.get("auto_launch_broadcast_app", False))
+                    self.clip_vault_dir = str(d.get("clip_vault_dir", "") or "").strip()
+                    if not self.clip_vault_dir:
+                        ac_cfg = d.get("auto_clip_settings") or {}
+                        if isinstance(ac_cfg, dict):
+                            self.clip_vault_dir = str(ac_cfg.get("replay_dir", "") or "").strip()
                     self.streamer_mode = d.get("streamer_mode", False)
                     self.content_creator_mode = d.get("content_creator_mode", False)
                     self.debug_mode = d.get("debug_mode", False)
@@ -804,6 +812,8 @@ class RedBorderOverlay(QMainWindow):
             "activation_hotkey": normalize_hotkey(self.activation_hotkey),
             "primary_hotkey_enabled": self.primary_hotkey_enabled,
             "start_on_boot": self.start_on_boot,
+            "auto_launch_broadcast_app": getattr(self, "auto_launch_broadcast_app", False),
+            "clip_vault_dir": getattr(self, "clip_vault_dir", ""),
             "streamer_mode": self.streamer_mode,
             "content_creator_mode": getattr(self, "content_creator_mode", False),
             "debug_mode": self.debug_mode,
@@ -1194,6 +1204,38 @@ class RedBorderOverlay(QMainWindow):
         self.save_settings()
         log_debug("SYSTEM", f"Windows startup auto-launch toggled: {'ENABLED' if self.start_on_boot else 'DISABLED'}")
 
+    def set_auto_launch_broadcast_app(self, enabled):
+        self.auto_launch_broadcast_app = bool(enabled)
+        self.save_settings()
+        log_debug("SYSTEM", f"Auto-launch OBS/SLOBS on Go for Launch toggled: {'ENABLED' if self.auto_launch_broadcast_app else 'DISABLED'}")
+
+    def set_clip_vault_dir(self, path: str, save: bool = True):
+        """Syncs Clip Vault / Replay folder across overlay config, AutoClipEngine, SystemTab, and AutoClipTab."""
+        clean = str(path or "").strip()
+        self.clip_vault_dir = clean
+        ac = getattr(self, "auto_clip_engine", None)
+        if ac:
+            ac.replay_dir = clean
+        sw = getattr(self, "settings_window", None)
+        if sw:
+            if hasattr(sw, "tab_system") and hasattr(sw.tab_system, "txt_clip_vault_dir"):
+                w = sw.tab_system.txt_clip_vault_dir
+                if w.text().strip() != clean:
+                    w.blockSignals(True)
+                    w.setText(clean)
+                    w.blockSignals(False)
+            if hasattr(sw, "tab_autoclip"):
+                ta = sw.tab_autoclip
+                if hasattr(ta, "txt_replay_dir") and ta.txt_replay_dir.text().strip() != clean:
+                    ta.txt_replay_dir.blockSignals(True)
+                    ta.txt_replay_dir.setText(clean)
+                    ta.txt_replay_dir.blockSignals(False)
+                if hasattr(ta, "clip_vault") and ta.clip_vault:
+                    auto_ren = bool(getattr(ac, "auto_rename_replays", True))
+                    ta.clip_vault.set_replay_dir(clean, auto_ren)
+        if save:
+            self.save_settings()
+
     def rebind_activation_hotkey(self, new_hotkey=None):
         if new_hotkey is not None:
             self.activation_hotkey = normalize_hotkey(new_hotkey)
@@ -1406,9 +1448,9 @@ class RedBorderOverlay(QMainWindow):
         )
         self.twitch_eventsub.start()
 
-    def dispatch_twitch_call(self, command, argument):
+    def dispatch_twitch_call(self, command, argument, silent_success: bool = False, silent_all: bool = False):
         log_debug("TWITCH", f"Dispatching command='{command}', argument='{argument}' (channel='{self.twitch_channel}', user_id='{self.twitch_user_id}')")
-        self.worker = TwitchCommandWorker(
+        worker = TwitchCommandWorker(
             command=command,
             argument=argument,
             token=self.twitch_token,
@@ -1416,8 +1458,25 @@ class RedBorderOverlay(QMainWindow):
             channel_name=self.twitch_channel,
             user_id=self.twitch_user_id
         )
-        self.worker.result_signal.connect(self.on_twitch_worker_result)
-        self.worker.start()
+        self.worker = worker
+        if not hasattr(self, "_twitch_workers") or self._twitch_workers is None:
+            self._twitch_workers = []
+        self._twitch_workers.append(worker)
+        worker.finished.connect(
+            lambda w=worker: self._twitch_workers.remove(w) if w in self._twitch_workers else None
+        )
+
+        def _on_done(message, is_success):
+            if silent_all:
+                log_debug("TWITCH_RESPONSE", f"Silent(all) Success={is_success} | message='{message}'")
+                return
+            if silent_success and is_success:
+                log_debug("TWITCH_RESPONSE", f"Silent(success) message='{message}'")
+                return
+            self.on_twitch_worker_result(message, is_success)
+
+        worker.result_signal.connect(_on_done)
+        worker.start()
 
     def show_hud_toast(self, message, is_success):
         try:
@@ -1831,23 +1890,49 @@ class RedBorderOverlay(QMainWindow):
         self.app.quit()
 
 class WheelScrollGuard(QObject):
-    """Global Mouse-Wheel Guard: ignore wheel events on unfocused sliders/dropdowns and forward to parent scroll area."""
+    """Global Mouse-Wheel Guard: ignore wheel events on unfocused inputs/sliders/dropdowns and forward to parent scroll area."""
+
+    @staticmethod
+    def _forward_to_scroll_area(obj, event):
+        from PyQt6.QtWidgets import QAbstractScrollArea
+        event.ignore()
+        p = obj.parentWidget() if hasattr(obj, "parentWidget") else None
+        while p is not None:
+            if isinstance(p, QAbstractScrollArea):
+                QApplication.sendEvent(p.viewport(), event)
+                break
+            p = p.parentWidget()
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Wheel:
-            from PyQt6.QtWidgets import QSlider, QComboBox, QAbstractScrollArea
-            if isinstance(obj, (QSlider, QComboBox)):
+            from PyQt6.QtWidgets import QWidget, QSlider, QDial, QComboBox, QAbstractSpinBox
+            if not isinstance(obj, QWidget):
+                return False
+            if isinstance(obj, QComboBox):
+                popup_open = bool(obj.view() and obj.view().isVisible())
+                if not popup_open:
+                    self._forward_to_scroll_area(obj, event)
+                    return True
+            elif isinstance(obj, (QSlider, QDial)):
                 if obj.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
                     obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
                 if not obj.hasFocus():
-                    event.ignore()
-                    p = obj.parentWidget()
-                    while p is not None:
-                        if isinstance(p, QAbstractScrollArea):
-                            QApplication.sendEvent(p.viewport(), event)
-                            break
-                        p = p.parentWidget()
+                    self._forward_to_scroll_area(obj, event)
                     return True
+            else:
+                spin_target = None
+                if isinstance(obj, QAbstractSpinBox):
+                    spin_target = obj
+                elif obj is not None and isinstance(obj.parentWidget(), QAbstractSpinBox):
+                    spin_target = obj.parentWidget()
+                if spin_target is not None:
+                    if spin_target.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
+                        spin_target.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                    le = spin_target.lineEdit() if hasattr(spin_target, "lineEdit") else None
+                    is_focused = spin_target.hasFocus() or obj.hasFocus() or bool(le and le.hasFocus())
+                    if not is_focused:
+                        self._forward_to_scroll_area(spin_target, event)
+                        return True
         return False
 
 

@@ -695,6 +695,173 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             DirectorTab._fire_scene_hotkey_for_target(dt, "Legal-View")
         self.assertEqual(fired, [("Ctrl+Num8", "SandMan View"), ("Ctrl+Num7", "Legal-View")])
 
+    def test_collapsed_nav_verbage_matches_sidebar_and_cycler_scrollable(self):
+        from PyQt6.QtWidgets import QApplication, QScrollArea
+        from settings_ui import SettingsWindow
+
+        app = QApplication.instance() or QApplication([])
+        ov = _DummyOverlay()
+        ov.role_profile = "streamer"
+        ov.cycler_engine = None
+        ov.auto_clip_engine = None
+        ov.soundboard_engine = None
+        with patch("streamlabs_client.get_streamlabs_client") as mock_get_slobs:
+            sl = MagicMock()
+            sl.is_connected.return_value = False
+            mock_get_slobs.return_value = sl
+            win = SettingsWindow(ov)
+            try:
+                texts = [win.combo_collapsed_nav.itemText(i) for i in range(win.combo_collapsed_nav.count())]
+                self.assertIn("   🚀  Launchpad", texts)
+                self.assertIn("   🏠  Main", texts)
+                self.assertIn("   🎧  Audio & Routing", texts)
+                self.assertIn("   🎙️  Auto-Clip/Markers", texts)
+                self.assertNotIn("   🎙️  Auto-Clip & Stream Markers", texts)
+
+                self.assertIsInstance(win.tab_cycler._scroll_area, QScrollArea)
+                self.assertGreaterEqual(win.tab_cycler.list_items.minimumHeight(), 100)
+            finally:
+                win.deleteLater()
+
+    def test_setup_wizard_twitch_link_falls_back_when_empty_and_starts_worker(self):
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        ov.twitch_token = ""
+        ov.twitch_client_id = ""
+        ov.twitch_redirect_uri = ""
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        try:
+            with patch("settings_ui.TwitchAuthWorker") as mock_worker_cls:
+                mock_worker = MagicMock()
+                mock_worker_cls.return_value = mock_worker
+                wiz._on_wiz_twitch_clicked(for_mod=False)
+                mock_worker_cls.assert_called_once_with(
+                    "09inz20qnc8wbc7qemz9jl6kqf8iad",
+                    17563,
+                    "http://localhost:17563",
+                )
+                mock_worker.token_received.connect.assert_called_once()
+                mock_worker.auth_error.connect.assert_called_once()
+                mock_worker.start.assert_called_once()
+        finally:
+            wiz.deleteLater()
+
+    def test_setup_wizard_plugin_worker_persists_on_overlay(self):
+        from PyQt6.QtWidgets import QCheckBox
+        ov = _DummyOverlay()
+        ov.setup_wizard_completed = False
+        ov.plugin_manager = MagicMock()
+        ov.plugin_manager._registry = {}
+        ov.plugin_manager.install_calyxplugin.return_value = (True, "Installed")
+        sw = _DummySettingsWin(ov)
+        wiz = SetupWizardDialog(sw)
+        wiz._plugin_checks = {"calyx.test_plug": QCheckBox("Test")}
+        wiz._plugin_checks["calyx.test_plug"].setChecked(True)
+        try:
+            with patch("setup_wizard._WizardCorePluginWorker") as mock_w_cls:
+                mock_w = MagicMock()
+                mock_w_cls.return_value = mock_w
+                wiz._on_finish()
+                self.assertIn(mock_w, getattr(ov, "_wizard_plugin_workers", []))
+                mock_w.start.assert_called_once()
+                # Verify finished_one callback invokes pm.install_calyxplugin
+                cb = mock_w.finished_one.connect.call_args[0][0]
+                cb("calyx.test_plug", True, "C:/tmp/calyx.test_plug.calyxplugin")
+                ov.plugin_manager.install_calyxplugin.assert_called_once_with("C:/tmp/calyx.test_plug.calyxplugin")
+        finally:
+            wiz.deleteLater()
+
+    def test_launchpad_prompts_or_auto_opens_broadcast_app_and_waits_until_ready(self):
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        from stream_launch_tab import StreamLaunchTab
+
+        app = QApplication.instance() or QApplication([])
+        ov = _DummyOverlay()
+        ov.auto_launch_broadcast_app = False
+        ov.chronos_engine = None
+        ov.cycler_engine = None
+        ov.soundboard_engine = None
+        ov.auto_clip_engine = None
+        ov.moments_logger = None
+
+        with patch("stream_launch_tab.get_streamlabs_client") as mock_get_slobs:
+            sl = MagicMock()
+            sl.is_connected.return_value = False
+            mock_get_slobs.return_value = sl
+
+            sw = _DummySettingsWin(ov)
+            tab = StreamLaunchTab(sw)
+            try:
+                # 1. Prompt mode: user declines -> launch must NOT proceed
+                with patch.object(tab, "_find_broadcast_app_executable", return_value="C:/SLOBS/Streamlabs Desktop.exe"), \
+                     patch.object(tab, "_is_broadcast_process_running", return_value=False), \
+                     patch("stream_launch_tab.QMessageBox.question", return_value=QMessageBox.StandardButton.No) as mock_q, \
+                     patch.object(tab, "_execute_launch_sequence") as mock_exec:
+                    tab._on_master_launch_clicked()
+                    mock_q.assert_called_once()
+                    mock_exec.assert_not_called()
+
+                # 2. Auto-launch mode: opens app without prompting and waits until scenes ready
+                ov.auto_launch_broadcast_app = True
+                with patch.object(tab, "_find_broadcast_app_executable", return_value="C:/SLOBS/Streamlabs Desktop.exe"), \
+                     patch.object(tab, "_is_broadcast_process_running", return_value=False), \
+                     patch("subprocess.Popen") as mock_popen, \
+                     patch("stream_launch_tab.QMessageBox.question") as mock_q2, \
+                     patch.object(tab, "_execute_launch_sequence") as mock_exec:
+                    tab._on_master_launch_clicked()
+                    mock_q2.assert_not_called()
+                    mock_popen.assert_called_once()
+                    mock_exec.assert_not_called()  # Still waiting!
+
+                    # Simulate SLOBS becoming connected & returning scenes
+                    sl.is_connected.return_value = True
+                    sl.fetch_scenes.return_value = [{"name": "In-Game"}]
+                    tab._poll_broadcast_app_ready()
+                    mock_exec.assert_called_once()
+            finally:
+                if hasattr(tab, "_wait_broadcast_timer") and tab._wait_broadcast_timer:
+                    tab._wait_broadcast_timer.stop()
+                tab.deleteLater()
+
+    def test_autoclip_restarts_capture_on_scene_resume_and_stall(self):
+        import time as _time
+        from auto_clip_engine import AutoClipEngine
+
+        with patch("auto_clip_engine.get_streamlabs_client", return_value=None):
+            eng = AutoClipEngine()
+        try:
+            eng.enabled = True
+            eng.streamer_mode = True
+            eng.active_scenes = ["In-Game", "Banter"]
+            eng.slobs_client = MagicMock()
+            eng.slobs_client.is_connected.return_value = True
+            eng.slobs_client.get_streaming_status.return_value = "live"
+            eng.slobs_client.get_recording_status.return_value = "offline"
+
+            # 1. Switch to non-active scene -> paused
+            eng._on_scene_switched("sc_start", "Stream Starting")
+            self.assertTrue(eng._scene_paused)
+
+            # 2. Switch back to In-Game -> must restart audio capture even if audio_source exists
+            eng.audio_source = MagicMock()
+            with patch.object(eng, "restart_audio_capture") as mock_restart:
+                eng._on_scene_switched("sc_game", "In-Game Layout")
+                self.assertFalse(eng._scene_paused)
+                mock_restart.assert_called_once()
+
+            # 3. Simulate 0-byte stall for >5s while active -> must auto-restart
+            eng.audio_io = MagicMock()
+            eng.audio_io.readAll.return_value.data.return_value = b""
+            eng._last_audio_bytes_ts = _time.time() - 10.0
+            eng._last_capture_restart_ts = 0.0
+            with patch.object(eng, "restart_audio_capture") as mock_restart2:
+                eng._process_audio_samples()
+                mock_restart2.assert_called_once()
+        finally:
+            eng.stop_audio_capture()
+            eng.deleteLater()
+
 
 class TestSetupWizardRoutes(unittest.TestCase):
     def test_route_a_streamer_6_steps(self):
@@ -746,6 +913,229 @@ class TestSetupWizardRoutes(unittest.TestCase):
         self.assertEqual(ov.director_subrole, "chat_mod")
         self.assertEqual(ov.twitch_channel, "friendly_streamer")
         self.assertEqual(sw.last_view_idx, 3)
+
+
+class TestAutoClipAndVaultFeatures(unittest.TestCase):
+    def test_wheel_scroll_guard_blocks_focused_combo_when_popup_closed(self):
+        from PyQt6.QtWidgets import QScrollArea, QWidget, QVBoxLayout, QComboBox
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtCore import QPointF, Qt
+        from main import WheelScrollGuard
+
+        sa = QScrollArea()
+        container = QWidget()
+        lay = QVBoxLayout(container)
+        combo = QComboBox()
+        combo.addItems(["Mic A", "Mic B", "Mic C"])
+        combo.setCurrentIndex(0)
+        lay.addWidget(combo)
+        sa.setWidget(container)
+        sa.show()
+        combo.setFocus()
+
+        guard = WheelScrollGuard(sa)
+        ev = QWheelEvent(
+            QPointF(10, 10),
+            QPointF(10, 10),
+            QPointF(0, 0).toPoint(),
+            QPointF(0, -120).toPoint(),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        blocked = guard.eventFilter(combo, ev)
+        self.assertTrue(blocked)
+        self.assertEqual(combo.currentIndex(), 0)
+        sa.close()
+        sa.deleteLater()
+
+    def test_autoclip_broadcast_active_gate(self):
+        from auto_clip_engine import AutoClipEngine
+
+        with patch("auto_clip_engine.get_streamlabs_client", return_value=None):
+            eng = AutoClipEngine()
+        try:
+            eng.enabled = True
+            eng.streamer_mode = True
+            self.assertFalse(eng.is_broadcast_active())
+
+            sc = MagicMock()
+            sc.is_connected.return_value = False
+            sc.get_streaming_status.return_value = "live"
+            sc.get_recording_status.return_value = "offline"
+            eng.slobs_client = sc
+            self.assertFalse(eng.is_broadcast_active())
+
+            sc.is_connected.return_value = True
+            sc.get_streaming_status.return_value = "offline"
+            sc.get_recording_status.return_value = "offline"
+            self.assertFalse(eng.is_broadcast_active())
+
+            eng.start_audio_capture()
+            self.assertIsNone(eng.audio_source)
+
+            sc.get_streaming_status.return_value = "live"
+            self.assertTrue(eng.is_broadcast_active())
+
+            sc.get_streaming_status.return_value = "offline"
+            sc.get_recording_status.return_value = "recording"
+            self.assertTrue(eng.is_broadcast_active())
+        finally:
+            eng.stop_audio_capture()
+            eng.deleteLater()
+
+    def test_per_session_log_subfolders(self):
+        import tempfile
+        import shutil
+        from auto_clip_engine import AutoClipEngine
+        from moments_logger import MomentsLogger
+
+        tmp = tempfile.mkdtemp(prefix="calyx_sess_logs_")
+        try:
+            with patch("auto_clip_engine.get_streamlabs_client", return_value=None):
+                eng = AutoClipEngine()
+            eng.logs_dir = os.path.join(tmp, "clip_logs")
+            eng._last_session_rotate_ts = 0.0
+            eng.start_new_session_log("stream")
+            self.assertIn(os.path.join("clip_logs", "session_"), eng.log_file_path)
+            self.assertTrue(os.path.isdir(os.path.dirname(eng.log_file_path)))
+            eng._log_clip_to_file("test clip marker")
+            self.assertTrue(os.path.isfile(eng.log_file_path))
+            eng.deleteLater()
+
+            ml = MomentsLogger(tmp)
+            ml.reset_session()
+            self.assertIn(os.path.join("moments_logs", "session_"), ml.txt_path)
+            self.assertTrue(os.path.isdir(os.path.dirname(ml.txt_path)))
+            self.assertIn(os.path.join("moments_logs", "session_"), ml.json_path)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_clip_vault_dir_sync_across_tabs(self):
+        from PyQt6.QtWidgets import QLineEdit
+        from main import RedBorderOverlay
+
+        ov = RedBorderOverlay.__new__(RedBorderOverlay)
+        ov.clip_vault_dir = ""
+        ov.auto_clip_engine = MagicMock()
+        ov.settings_window = MagicMock()
+        ov.settings_window.tab_system = MagicMock()
+        ov.settings_window.tab_system.txt_clip_vault_dir = QLineEdit()
+        ov.settings_window.tab_autoclip = MagicMock()
+        ov.settings_window.tab_autoclip.txt_replay_dir = QLineEdit()
+        ov.settings_window.tab_autoclip.chk_auto_rename.isChecked.return_value = True
+        ov.settings_window.tab_autoclip.clip_vault = MagicMock()
+
+        RedBorderOverlay.set_clip_vault_dir(ov, "D:/Clips/Vault", save=False)
+        self.assertEqual(ov.clip_vault_dir, "D:/Clips/Vault")
+        self.assertEqual(ov.auto_clip_engine.replay_dir, "D:/Clips/Vault")
+        self.assertEqual(ov.settings_window.tab_system.txt_clip_vault_dir.text(), "D:/Clips/Vault")
+        self.assertEqual(ov.settings_window.tab_autoclip.txt_replay_dir.text(), "D:/Clips/Vault")
+        ov.settings_window.tab_autoclip.clip_vault.set_replay_dir.assert_called_with("D:/Clips/Vault", True)
+
+    def test_launchpad_auto_starts_chronos_and_cycler_without_grace_reset(self):
+        from stream_launch_tab import StreamLaunchTab
+
+        ov = _DummyOverlay()
+        ov.chronos_engine = MagicMock()
+        ov.cycler_engine = MagicMock()
+        ov.launch_start_chrono = True
+        ov.launch_start_trivia = True
+        ov.soundboard_engine = None
+
+        sl = MagicMock()
+        sl.is_connected.return_value = True
+        sl.get_streaming_status.return_value = "offline"
+        sl.fetch_scenes.return_value = [{"name": "In-Game"}]
+
+        with patch("stream_launch_tab.get_streamlabs_client", return_value=sl):
+            sw = _DummySettingsWin(ov)
+            tab = StreamLaunchTab(sw)
+            try:
+                tab.chk_launch_chrono.setChecked(True)
+                tab.chk_launch_trivia.setChecked(True)
+
+                # 1. Execute launch while SLOBS is still offline (connecting)
+                tab._execute_launch_sequence()
+                ov.chronos_engine.start.assert_called_once()
+                ov.cycler_engine.start.assert_called_once()
+                self.assertTrue(tab._is_live)
+
+                # 2. Telemetry / offline event during launch grace period must NOT stop timers
+                tab.refresh_telemetry()
+                tab._on_slobs_streaming_status("offline")
+                self.assertTrue(tab._is_live)
+                ov.chronos_engine.stop.assert_not_called()
+                ov.cycler_engine.stop.assert_not_called()
+
+                # 3. External live transition from standby must also start Chronos & Cycler
+                tab.reset_to_standby(stop_timers=True)
+                ov.chronos_engine.start.reset_mock()
+                ov.cycler_engine.start.reset_mock()
+                tab._on_slobs_streaming_status("live")
+                self.assertTrue(tab._is_live)
+                ov.chronos_engine.start.assert_called_once()
+                ov.cycler_engine.start.assert_called_once()
+            finally:
+                tab.deleteLater()
+
+    def test_wheel_scroll_guard_blocks_unfocused_spinbox_and_dial(self):
+        from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget, QVBoxLayout, QSpinBox, QDoubleSpinBox, QDial
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtCore import QPointF, Qt
+        from main import WheelScrollGuard
+
+        sa = QScrollArea()
+        container = QWidget()
+        lay = QVBoxLayout(container)
+        spin = QSpinBox()
+        spin.setValue(10)
+        dspin = QDoubleSpinBox()
+        dspin.setValue(2.5)
+        dial = QDial()
+        dial.setValue(30)
+        other = QWidget()
+        lay.addWidget(spin)
+        lay.addWidget(dspin)
+        lay.addWidget(dial)
+        lay.addWidget(other)
+        sa.setWidget(container)
+        sa.show()
+        other.setFocus()
+
+        guard = WheelScrollGuard(sa)
+
+        def _make_wheel():
+            return QWheelEvent(
+                QPointF(10, 10),
+                QPointF(10, 10),
+                QPointF(0, 0).toPoint(),
+                QPointF(0, -120).toPoint(),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+
+        self.assertTrue(guard.eventFilter(spin, _make_wheel()))
+        self.assertTrue(guard.eventFilter(spin.lineEdit(), _make_wheel()))
+        self.assertTrue(guard.eventFilter(dspin, _make_wheel()))
+        self.assertTrue(guard.eventFilter(dial, _make_wheel()))
+
+        sa.activateWindow()
+        QApplication.processEvents()
+        spin.setFocus()
+        QApplication.processEvents()
+        self.assertFalse(guard.eventFilter(spin, _make_wheel()))
+
+        from PyQt6.QtGui import QWindow
+        win = QWindow()
+        self.assertFalse(guard.eventFilter(win, _make_wheel()))
+        win.destroy()
+
+        sa.close()
+        sa.deleteLater()
 
 
 if __name__ == "__main__":

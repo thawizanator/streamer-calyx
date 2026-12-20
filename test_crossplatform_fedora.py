@@ -332,5 +332,108 @@ class TestRemoteLanStartupAndReconnect(unittest.TestCase):
                 tab.deleteLater()
 
 
+class TestLinuxBroadcastAndMultichat(unittest.TestCase):
+    def test_find_broadcast_app_executable_linux(self):
+        import stream_launch_tab
+
+        dummy_tab = SimpleNamespace()
+        # 1. Finds obs-studio via PATH (shutil.which)
+        with patch.object(stream_launch_tab.sys, "platform", "linux"), \
+             patch.object(stream_launch_tab.shutil, "which", side_effect=lambda c: "/usr/bin/obs-studio" if c == "obs-studio" else None), \
+             patch.object(stream_launch_tab.os.path, "isfile", side_effect=lambda p: p == "/usr/bin/obs-studio"):
+            found = stream_launch_tab.StreamLaunchTab._find_broadcast_app_executable(dummy_tab)
+            self.assertEqual(found, "/usr/bin/obs-studio")
+
+        # 2. Falls back to Flatpak OBS export when PATH has nothing
+        flatpak_sys = "/var/lib/flatpak/exports/bin/com.obsproject.Studio"
+        with patch.object(stream_launch_tab.sys, "platform", "linux"), \
+             patch.object(stream_launch_tab.shutil, "which", return_value=None), \
+             patch.object(stream_launch_tab.os.path, "isfile", side_effect=lambda p: p == flatpak_sys):
+            found_fp = stream_launch_tab.StreamLaunchTab._find_broadcast_app_executable(dummy_tab)
+            self.assertEqual(found_fp, flatpak_sys)
+
+    def test_is_broadcast_process_running_linux_proc_scan(self):
+        import builtins
+        import io
+        import stream_launch_tab
+
+        dummy_tab = SimpleNamespace()
+
+        def _make_fake_open(proc_files: dict):
+            real_open = builtins.open
+
+            def fake_open(path, mode="r", *args, **kwargs):
+                norm = str(path).replace("\\", "/")
+                if norm in proc_files:
+                    data = proc_files[norm]
+                    if "b" in mode:
+                        return io.BytesIO(data if isinstance(data, bytes) else data.encode("utf-8"))
+                    return io.StringIO(data.decode("utf-8") if isinstance(data, bytes) else data)
+                if norm.startswith("/proc/"):
+                    raise OSError("No such proc file")
+                return real_open(path, mode, *args, **kwargs)
+
+            return fake_open
+
+        # Unrelated bash command + own pid should NOT trigger; obs-studio should trigger
+        own_pid = str(os.getpid())
+        with patch.object(stream_launch_tab.sys, "platform", "linux"), \
+             patch.object(stream_launch_tab.os.path, "isdir", side_effect=lambda p: p == "/proc"), \
+             patch.object(stream_launch_tab.os, "listdir", return_value=[own_pid, "101", "202"]):
+            # Case A: only own PID and unrelated bash command
+            files_neg = {
+                f"/proc/{own_pid}/comm": "obs\n",
+                "/proc/101/comm": "bash\n",
+                "/proc/101/cmdline": b"/bin/bash\x00-c\x00echo obs\x00",
+            }
+            with patch("builtins.open", side_effect=_make_fake_open(files_neg)):
+                self.assertFalse(stream_launch_tab.StreamLaunchTab._is_broadcast_process_running(dummy_tab))
+
+            # Case B: /proc/<pid>/cmdline has /usr/bin/streamlabs-desktop
+            files_sl = {
+                "/proc/101/comm": "bash\n",
+                "/proc/202/comm": "streamlabs-desk\n",
+                "/proc/202/cmdline": b"/usr/bin/streamlabs-desktop\x00--no-sandbox\x00",
+            }
+            with patch("builtins.open", side_effect=_make_fake_open(files_sl)):
+                self.assertTrue(stream_launch_tab.StreamLaunchTab._is_broadcast_process_running(dummy_tab))
+
+            # Case C: Flatpak OBS via wrapper
+            files_fp = {
+                "/proc/202/comm": "flatpak\n",
+                "/proc/202/cmdline": b"/usr/bin/flatpak\x00run\x00com.obsproject.Studio\x00",
+            }
+            with patch("builtins.open", side_effect=_make_fake_open(files_fp)):
+                self.assertTrue(stream_launch_tab.StreamLaunchTab._is_broadcast_process_running(dummy_tab))
+
+    def test_multichat_plugin_v105_integrity_and_fedora_fonts(self):
+        import hashlib
+        import json
+        import zipfile
+
+        pkg_path = os.path.join(REPO_ROOT, "plugins", "calyx.multichat.calyxplugin")
+        self.assertTrue(os.path.isfile(pkg_path))
+        with zipfile.ZipFile(pkg_path, "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("MANIFEST.sha256", names)
+            self.assertIn("plugin.json", names)
+            self.assertIn("main.py", names)
+
+            pjson = json.loads(zf.read("plugin.json").decode("utf-8"))
+            self.assertEqual(pjson.get("version"), "1.0.5")
+
+            manifest = json.loads(zf.read("MANIFEST.sha256").decode("utf-8"))
+            for fname in ("main.py", "plugin.json", "README.md"):
+                self.assertIn(fname, manifest)
+                actual = hashlib.sha256(zf.read(fname)).hexdigest()
+                self.assertEqual(actual, manifest[fname], f"SHA256 mismatch for {fname}")
+
+            main_src = zf.read("main.py").decode("utf-8")
+            self.assertIn("def _default_font_family()", main_src)
+            self.assertIn("Cantarell", main_src)
+            self.assertIn("disable_all_toasts", main_src)
+            self.assertIn("watched_users", main_src)
+
+
 if __name__ == "__main__":
     unittest.main()

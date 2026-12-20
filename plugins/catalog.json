@@ -67,9 +67,9 @@
   {
     "id": "calyx.multichat",
     "name": "Unified Multi-Stream Chat",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "author": "Streamer Calyx",
-    "date": "2026-11-29",
+    "date": "2026-12-14",
     "signed": true,
     "description": "Combines Twitch, YouTube, Kick, and custom platform chats into one scalable in-app & pop-out window with emoji, emote, GIF, link, and spam filters.",
     "category": "PLUGINS",

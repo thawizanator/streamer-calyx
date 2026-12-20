@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QL
                              QComboBox, QPushButton, QSlider, QColorDialog, 
                              QMessageBox, QLineEdit, QTabWidget, QCheckBox, 
                              QGroupBox, QProgressBar, QDialog, QButtonGroup, 
-                             QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu)
+                             QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu, QFileDialog)
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QKeySequence, QShortcut, QGuiApplication
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -1412,7 +1412,32 @@ class SystemTab(QWidget):
         self.chk_start_on_boot.toggled.connect(self.on_start_on_boot_toggled)
         lay_upd.addWidget(self.chk_start_on_boot)
 
+        self.chk_auto_launch_broadcast = QCheckBox("Automatically open Streamlabs / OBS Studio on 'Go for Launch' if not running")
+        self.chk_auto_launch_broadcast.setToolTip(
+            "When enabled, clicking Go for Launch will automatically open Streamlabs Desktop or OBS Studio "
+            "without prompting and wait until it is ready before starting the broadcast."
+        )
+        self.chk_auto_launch_broadcast.setChecked(getattr(self.main_win.overlay, "auto_launch_broadcast_app", False))
+        self.chk_auto_launch_broadcast.toggled.connect(self.on_auto_launch_broadcast_toggled)
+        lay_upd.addWidget(self.chk_auto_launch_broadcast)
+
         layout.addWidget(grp_upd)
+
+        # Group 1b: Clip Vault Storage
+        grp_vault = QGroupBox("Clip Vault && Replay Buffer Folder")
+        lay_vault = QVBoxLayout(grp_vault)
+        lay_vault.setSpacing(5)
+        vault_row = QHBoxLayout()
+        vault_row.addWidget(QLabel("Clip Vault Folder:"))
+        self.txt_clip_vault_dir = QLineEdit(getattr(self.main_win.overlay, "clip_vault_dir", "") or "")
+        self.txt_clip_vault_dir.setPlaceholderText("Select OBS / Streamlabs Replay Buffer & Clip Vault folder...")
+        self.txt_clip_vault_dir.editingFinished.connect(self.on_clip_vault_dir_changed)
+        vault_row.addWidget(self.txt_clip_vault_dir, 1)
+        self.btn_browse_clip_vault = QPushButton("📂 Browse...")
+        self.btn_browse_clip_vault.clicked.connect(self.on_browse_clip_vault)
+        vault_row.addWidget(self.btn_browse_clip_vault)
+        lay_vault.addLayout(vault_row)
+        layout.addWidget(grp_vault)
 
         # Group 2: Appearance & Theme
         grp_theme = QGroupBox("Interface Appearance && Theme")
@@ -1844,6 +1869,31 @@ class SystemTab(QWidget):
         if hasattr(self.main_win.overlay, "set_start_on_boot"):
             self.main_win.overlay.set_start_on_boot(checked)
 
+    def on_auto_launch_broadcast_toggled(self, checked):
+        if hasattr(self.main_win.overlay, "set_auto_launch_broadcast_app"):
+            self.main_win.overlay.set_auto_launch_broadcast_app(checked)
+        elif self.main_win.overlay:
+            self.main_win.overlay.auto_launch_broadcast_app = bool(checked)
+            if hasattr(self.main_win.overlay, "save_settings"):
+                self.main_win.overlay.save_settings()
+
+    def on_browse_clip_vault(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "Select Clip Vault / Replay Buffer Folder", self.txt_clip_vault_dir.text().strip()
+        )
+        if d:
+            self.txt_clip_vault_dir.setText(d)
+            self.on_clip_vault_dir_changed()
+
+    def on_clip_vault_dir_changed(self):
+        d = self.txt_clip_vault_dir.text().strip()
+        if hasattr(self.main_win.overlay, "set_clip_vault_dir"):
+            self.main_win.overlay.set_clip_vault_dir(d, save=True)
+        elif self.main_win.overlay:
+            self.main_win.overlay.clip_vault_dir = d
+            if hasattr(self.main_win.overlay, "save_settings"):
+                self.main_win.overlay.save_settings()
+
     def on_debug_toggled(self, checked):
         if hasattr(self.main_win.overlay, "set_debug_mode"):
             self.main_win.overlay.set_debug_mode(checked)
@@ -1986,6 +2036,7 @@ class SettingsWindow(QWidget):
         self.setMinimumSize(540 if self.is_sidebar_collapsed else 740, 500)
         self.resize(init_width, 640)
         self.setWindowIcon(get_app_icon())
+        self._apply_win32_taskbar_icon()
 
         # Install Shift+Right-Click Context Help Filter
         app_inst = QApplication.instance()
@@ -2389,8 +2440,35 @@ class SettingsWindow(QWidget):
         lay.addStretch()
         return page
 
+    def _apply_win32_taskbar_icon(self):
+        """Explicitly sets Win32 ICON_BIG and ICON_SMALL from icon.ico so Windows 11 Taskbar never falls back to a generic icon."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            ico_path = get_resource_path("icon.ico")
+            if not os.path.exists(ico_path):
+                return
+            hwnd = int(self.winId())
+            if not hwnd:
+                return
+            IMAGE_ICON = 1
+            LR_LOADFROMFILE = 0x0010
+            WM_SETICON = 0x0080
+            ICON_SMALL = 0
+            ICON_BIG = 1
+            hicon_big = ctypes.windll.user32.LoadImageW(None, ico_path, IMAGE_ICON, 48, 48, LR_LOADFROMFILE)
+            hicon_small = ctypes.windll.user32.LoadImageW(None, ico_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+            if hicon_big:
+                ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+            if hicon_small:
+                ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+        except Exception:
+            pass
+
     def showEvent(self, event):
         super().showEvent(event)
+        self._apply_win32_taskbar_icon()
         if not self._screen_signal_connected and self.windowHandle():
             try:
                 self.windowHandle().screenChanged.connect(self._on_screen_changed)
@@ -2825,6 +2903,7 @@ class SettingsWindow(QWidget):
             "btn": btn,
             "cat_id": cat_id,
             "title": title,
+            "nav_label": nav_label,
         }
         self._refresh_sidebar_category_visibility()
         self._rebuild_collapsed_nav_combo()
@@ -2862,7 +2941,11 @@ class SettingsWindow(QWidget):
             dyn_by_cat.setdefault(pinfo.get("cat_id", "plugins"), []).append(pinfo)
 
         for cat_id, cat_label, items in SIDEBAR_CATEGORIES:
-            vis_items = [(p_idx, PAGE_TITLES[p_idx]) for p_idx, _, _ in items if p_idx in PAGE_TITLES and p_idx in visible_pages]
+            vis_items = [
+                (p_idx, btn_label.replace("&&", "&"))
+                for p_idx, btn_label, _ in items
+                if p_idx in PAGE_TITLES and p_idx in visible_pages
+            ]
             vis_dyn = dyn_by_cat.get(cat_id, [])
             if not vis_items and not vis_dyn:
                 continue
@@ -2872,10 +2955,11 @@ class SettingsWindow(QWidget):
                 hdr_item = nav_model.item(hdr_row_idx)
                 if hdr_item:
                     hdr_item.setFlags(Qt.ItemFlag.NoItemFlags)
-            for p_idx, p_title in vis_items:
-                self.combo_collapsed_nav.addItem(f"   {p_title}", p_idx)
+            for p_idx, nav_text in vis_items:
+                self.combo_collapsed_nav.addItem(f"   {nav_text}", p_idx)
             for pinfo in vis_dyn:
-                self.combo_collapsed_nav.addItem(f"   {pinfo.get('title', '')}", pinfo["page_idx"])
+                dyn_label = (pinfo.get("nav_label") or pinfo.get("title", "")).replace("&&", "&")
+                self.combo_collapsed_nav.addItem(f"   {dyn_label}", pinfo["page_idx"])
 
         sel = self.combo_collapsed_nav.findData(cur_idx)
         if sel >= 0:
