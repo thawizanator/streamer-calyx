@@ -1948,34 +1948,47 @@ class RedBorderOverlay(QMainWindow):
         self.app.quit()
 
 class WheelScrollGuard(QObject):
-    """Global Mouse-Wheel Guard: ignore wheel events on unfocused sliders/dropdowns and forward to parent scroll area."""
+    """Global Mouse-Wheel Guard: ignore wheel events on unfocused inputs/sliders/dropdowns and forward to parent scroll area."""
+
+    @staticmethod
+    def _forward_to_scroll_area(obj, event):
+        from PyQt6.QtWidgets import QAbstractScrollArea
+        event.ignore()
+        p = obj.parentWidget()
+        while p is not None:
+            if isinstance(p, QAbstractScrollArea):
+                QApplication.sendEvent(p.viewport(), event)
+                break
+            p = p.parentWidget()
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.Wheel:
-            from PyQt6.QtWidgets import QSlider, QComboBox, QAbstractScrollArea
+            from PyQt6.QtWidgets import QSlider, QDial, QComboBox, QAbstractSpinBox
             if isinstance(obj, QComboBox):
                 popup_open = bool(obj.view() and obj.view().isVisible())
                 if not popup_open:
-                    event.ignore()
-                    p = obj.parentWidget()
-                    while p is not None:
-                        if isinstance(p, QAbstractScrollArea):
-                            QApplication.sendEvent(p.viewport(), event)
-                            break
-                        p = p.parentWidget()
+                    self._forward_to_scroll_area(obj, event)
                     return True
-            elif isinstance(obj, QSlider):
+            elif isinstance(obj, (QSlider, QDial)):
                 if obj.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
                     obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
                 if not obj.hasFocus():
-                    event.ignore()
-                    p = obj.parentWidget()
-                    while p is not None:
-                        if isinstance(p, QAbstractScrollArea):
-                            QApplication.sendEvent(p.viewport(), event)
-                            break
-                        p = p.parentWidget()
+                    self._forward_to_scroll_area(obj, event)
                     return True
+            else:
+                spin_target = None
+                if isinstance(obj, QAbstractSpinBox):
+                    spin_target = obj
+                elif obj is not None and isinstance(obj.parentWidget(), QAbstractSpinBox):
+                    spin_target = obj.parentWidget()
+                if spin_target is not None:
+                    if spin_target.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
+                        spin_target.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                    le = spin_target.lineEdit() if hasattr(spin_target, "lineEdit") else None
+                    is_focused = spin_target.hasFocus() or obj.hasFocus() or bool(le and le.hasFocus())
+                    if not is_focused:
+                        self._forward_to_scroll_area(spin_target, event)
+                        return True
         return False
 
 

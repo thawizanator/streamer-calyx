@@ -1080,6 +1080,57 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
             finally:
                 tab.deleteLater()
 
+    def test_wheel_scroll_guard_blocks_unfocused_spinbox_and_dial(self):
+        from PyQt6.QtWidgets import QApplication, QScrollArea, QWidget, QVBoxLayout, QSpinBox, QDoubleSpinBox, QDial
+        from PyQt6.QtGui import QWheelEvent
+        from PyQt6.QtCore import QPointF, Qt
+        from main import WheelScrollGuard
+
+        sa = QScrollArea()
+        container = QWidget()
+        lay = QVBoxLayout(container)
+        spin = QSpinBox()
+        spin.setValue(10)
+        dspin = QDoubleSpinBox()
+        dspin.setValue(2.5)
+        dial = QDial()
+        dial.setValue(30)
+        other = QWidget()
+        lay.addWidget(spin)
+        lay.addWidget(dspin)
+        lay.addWidget(dial)
+        lay.addWidget(other)
+        sa.setWidget(container)
+        sa.show()
+        other.setFocus()
+
+        guard = WheelScrollGuard(sa)
+
+        def _make_wheel():
+            return QWheelEvent(
+                QPointF(10, 10),
+                QPointF(10, 10),
+                QPointF(0, 0).toPoint(),
+                QPointF(0, -120).toPoint(),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+
+        self.assertTrue(guard.eventFilter(spin, _make_wheel()))
+        self.assertTrue(guard.eventFilter(spin.lineEdit(), _make_wheel()))
+        self.assertTrue(guard.eventFilter(dspin, _make_wheel()))
+        self.assertTrue(guard.eventFilter(dial, _make_wheel()))
+
+        sa.activateWindow()
+        QApplication.processEvents()
+        spin.setFocus()
+        QApplication.processEvents()
+        self.assertFalse(guard.eventFilter(spin, _make_wheel()))
+        sa.close()
+        sa.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
