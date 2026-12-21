@@ -9,7 +9,10 @@
     "description": "Customizable movie-style rolling credits scroller & OBS Browser Source HTML exporter.",
     "category": "OVERLAY & DISPLAY",
     "icon": "🎬",
-    "permissions": ["overlay_toast", "config_storage"],
+    "permissions": [
+      "overlay_toast",
+      "config_storage"
+    ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.ending_credits.calyxplugin"
   },
   {
@@ -22,7 +25,10 @@
     "description": "Live teleprompter with smooth scrolling, custom fonts/colors, mirror mode for glass, fullscreen window, and HTML export.",
     "category": "STREAM TOOLS",
     "icon": "📜",
-    "permissions": ["overlay_toast", "config_storage"],
+    "permissions": [
+      "overlay_toast",
+      "config_storage"
+    ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.teleprompter.calyxplugin"
   },
   {
@@ -35,7 +41,11 @@
     "description": "End-to-end encrypted backstage text chat between streamer and remote directors.",
     "category": "PLUGINS",
     "icon": "🔐",
-    "permissions": ["config_storage", "peer_chat", "broadcast_events"],
+    "permissions": [
+      "config_storage",
+      "peer_chat",
+      "broadcast_events"
+    ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.backstage_chat.calyxplugin"
   },
   {
@@ -48,7 +58,13 @@
     "description": "Connects StreamElements Loyalty Points, real-time alerts, activity feed, and bot chat with permission-controlled plugin access.",
     "category": "STREAM TOOLS",
     "icon": "⚡",
-    "permissions": ["overlay_toast", "config_storage", "network", "broadcast_events", "service_provider"],
+    "permissions": [
+      "overlay_toast",
+      "config_storage",
+      "network",
+      "broadcast_events",
+      "service_provider"
+    ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.streamelements.calyxplugin"
   },
   {
@@ -61,7 +77,13 @@
     "description": "Connects Streamlabs Loyalty Points, Socket API real-time donations/merch alerts, and custom alerts with permission-controlled plugin access.",
     "category": "STREAM TOOLS",
     "icon": "🟢",
-    "permissions": ["overlay_toast", "config_storage", "network", "broadcast_events", "service_provider"],
+    "permissions": [
+      "overlay_toast",
+      "config_storage",
+      "network",
+      "broadcast_events",
+      "service_provider"
+    ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.streamlabs.calyxplugin"
   },
   {
@@ -74,7 +96,38 @@
     "description": "Combines Twitch, YouTube, Kick, and custom platform chats into one scalable in-app & pop-out window with emoji, emote, GIF, link, and spam filters.",
     "category": "PLUGINS",
     "icon": "💬",
-    "permissions": ["chat_read", "chat_send", "broadcast_events", "network", "config_storage", "overlay_toast", "service_provider"],
+    "permissions": [
+      "chat_read",
+      "chat_send",
+      "broadcast_events",
+      "network",
+      "config_storage",
+      "overlay_toast",
+      "service_provider"
+    ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.multichat.calyxplugin"
+  },
+  {
+    "id": "calyx.vtuber_studio",
+    "name": "VTuber Avatar Studio",
+    "version": "1.0.4",
+    "author": "ThaWizanator",
+    "date": "2026-12-21",
+    "signed": true,
+    "core": false,
+    "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time vowel lip-sync, procedural eye blinks & idle motion, OBS Browser Source transparency, and per-feature ON/OFF controls.",
+    "category": "PLUGINS",
+    "icon": "🎭",
+    "permissions": [
+      "overlay_toast",
+      "config_storage",
+      "network",
+      "hotkeys",
+      "broadcast_events",
+      "chat_read",
+      "channel_points",
+      "bits"
+    ],
+    "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.vtuber_studio.calyxplugin"
   }
 ]
