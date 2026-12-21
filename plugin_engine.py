@@ -155,6 +155,20 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
         "permissions": ["chat_read", "chat_send", "broadcast_events", "network", "config_storage", "overlay_toast", "service_provider"],
         "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.multichat.calyxplugin",
     },
+    {
+        "id": "calyx.vtuber_studio",
+        "name": "VTuber Avatar Studio",
+        "version": "1.0.4",
+        "author": "ThaWizanator",
+        "date": "2026-12-21",
+        "signed": True,
+        "core": False,
+        "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time vowel lip-sync, procedural eye blinks & idle motion, OBS Browser Source transparency, and per-feature ON/OFF controls.",
+        "category": "PLUGINS",
+        "icon": "🎭",
+        "permissions": ["overlay_toast", "config_storage", "network", "hotkeys", "broadcast_events", "chat_read", "channel_points", "bits"],
+        "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.vtuber_studio.calyxplugin",
+    },
 ]
 
 
@@ -950,7 +964,7 @@ class PluginManager(QObject):
         return True, f"Uninstalled '{plugin_id}'."
 
     def list_plugins(self) -> List[Dict[str, Any]]:
-        core_ids = {c["id"] for c in self._remote_catalog}
+        core_ids = {c["id"] for c in self._remote_catalog if c.get("core", True)}
         out = []
         for pid, info in self._registry.items():
             m = info["manifest"]

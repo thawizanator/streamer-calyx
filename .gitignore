@@ -35,3 +35,6 @@ app.lock
 *.cer
 *.crt
 *.key
+
+# Local runtime triage inbox (from calyx-support-bot; contains PII/ephemeral URLs)
+.triage/
