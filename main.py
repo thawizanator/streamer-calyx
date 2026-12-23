@@ -698,6 +698,7 @@ class RedBorderOverlay(QMainWindow):
         self.launch_checklist = []
         self.launch_start_chrono = True
         self.launch_start_trivia = True
+        self.launch_required_scene = ""
         self.launch_plugin_actions = {}
 
         # v4.0.0-beta.2 Role Profile, Creator Socials & Personal Discord Going-Live Webhook
@@ -762,6 +763,7 @@ class RedBorderOverlay(QMainWindow):
                     self.launch_checklist = d.get("launch_checklist", [])
                     self.launch_start_chrono = d.get("launch_start_chrono", True)
                     self.launch_start_trivia = d.get("launch_start_trivia", True)
+                    self.launch_required_scene = str(d.get("launch_required_scene", "") or "").strip()
                     raw_lpa = d.get("launch_plugin_actions", {})
                     self.launch_plugin_actions = dict(raw_lpa) if isinstance(raw_lpa, dict) else {}
                     set_debug_mode(self.debug_mode)
@@ -900,6 +902,7 @@ class RedBorderOverlay(QMainWindow):
             "launch_checklist": getattr(self, "launch_checklist", []),
             "launch_start_chrono": getattr(self, "launch_start_chrono", True),
             "launch_start_trivia": getattr(self, "launch_start_trivia", True),
+            "launch_required_scene": getattr(self, "launch_required_scene", ""),
             "launch_plugin_actions": dict(getattr(self, "launch_plugin_actions", {}) or {}),
             "role_profile": getattr(self, "role_profile", "streamer"),
             "director_subrole": getattr(self, "director_subrole", "p2p"),

@@ -335,6 +335,24 @@ class StreamLaunchTab(QWidget):
         self.plugin_launch_layout.setContentsMargins(0, 2, 0, 0)
         self.plugin_launch_layout.setSpacing(4)
         opt_layout.addLayout(self.plugin_launch_layout)
+
+        scene_row = QHBoxLayout()
+        scene_row.setSpacing(8)
+        lbl_req_sc = QLabel("🎬 Required Pre-Launch Scene:")
+        lbl_req_sc.setStyleSheet("font-size: 11px; color: #efeff1;")
+        lbl_req_sc.setToolTip("Optional: verify OBS/Streamlabs is on this scene before going live on Go for Launch.")
+        scene_row.addWidget(lbl_req_sc)
+        self.combo_launch_scene = QComboBox()
+        self.combo_launch_scene.setMinimumWidth(180)
+        self.combo_launch_scene.setToolTip("Select the scene OBS/Streamlabs should be on before going live.")
+        self.combo_launch_scene.addItem("(Any Scene — No Check)", "")
+        saved_req_sc = getattr(self.overlay, "launch_required_scene", "") if self.overlay else ""
+        if saved_req_sc:
+            self.combo_launch_scene.addItem(saved_req_sc, saved_req_sc)
+            self.combo_launch_scene.setCurrentIndex(1)
+        self.combo_launch_scene.currentIndexChanged.connect(self._on_launch_scene_changed)
+        scene_row.addWidget(self.combo_launch_scene, 1)
+        opt_layout.addLayout(scene_row)
         self._rebuild_plugin_launch_actions()
         pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
         if pm and hasattr(pm, "launch_actions_changed"):
@@ -660,6 +678,7 @@ class StreamLaunchTab(QWidget):
                 self.lbl_chk_slobs.setText("• 📡 Streamlabs Desktop: <b style='color: #22c55e;'>Connected (Live Pipe)</b>")
                 sc_name = getattr(self.slobs_client, "_active_scene_name", "") or "Active"
                 self.lbl_chk_scene.setText(f"• 🎬 Active Broadcast Scene: <b style='color: #38bdf8;'>{sc_name}</b>")
+                self._refresh_launch_scene_dropdown()
 
                 # Watchdog check: Auto-reset launchpad if stream ended directly in SLOBS
                 if hasattr(self.slobs_client, "get_streaming_status"):
@@ -757,6 +776,44 @@ class StreamLaunchTab(QWidget):
                 self.overlay.save_settings()
         log_debug("LAUNCHPAD", f"Launch options updated: start_chrono={c_val}, start_trivia={t_val}, discord={d_val}")
         self.refresh_telemetry()
+
+    def _on_launch_scene_changed(self):
+        if not hasattr(self, "combo_launch_scene"):
+            return
+        sel = str(self.combo_launch_scene.currentData() or "").strip()
+        if self.overlay:
+            self.overlay.launch_required_scene = sel
+            if hasattr(self.overlay, "save_settings"):
+                self.overlay.save_settings()
+        log_debug("LAUNCHPAD", f"Required pre-launch scene set to: '{sel or 'Any'}'")
+
+    def _refresh_launch_scene_dropdown(self):
+        if not hasattr(self, "combo_launch_scene") or not self.slobs_client or not self.slobs_client.is_connected():
+            return
+        try:
+            scenes = self.slobs_client.fetch_scenes() or []
+        except Exception:
+            scenes = []
+        names = []
+        for sc in scenes:
+            n = (sc.get("name") or "").strip() if isinstance(sc, dict) else str(sc).strip()
+            if n and n not in names:
+                names.append(n)
+        saved = str(getattr(self.overlay, "launch_required_scene", "") if self.overlay else "" or "").strip()
+        if not names and not saved:
+            return
+        self.combo_launch_scene.blockSignals(True)
+        try:
+            self.combo_launch_scene.clear()
+            self.combo_launch_scene.addItem("(Any Scene — No Check)", "")
+            for n in names:
+                self.combo_launch_scene.addItem(n, n)
+            if saved and saved not in names:
+                self.combo_launch_scene.addItem(saved, saved)
+            idx = self.combo_launch_scene.findData(saved)
+            self.combo_launch_scene.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            self.combo_launch_scene.blockSignals(False)
 
     def _populate_checklist(self):
         # Clear existing
@@ -1154,6 +1211,49 @@ class StreamLaunchTab(QWidget):
                 ml = getattr(self.overlay, "moments_logger", None)
                 if ml and hasattr(ml, "reset_session"):
                     ml.reset_session()
+
+            # 0b. Verify Required Pre-Launch Scene in OBS/SLOBS if configured
+            req_scene = str(
+                self.combo_launch_scene.currentData()
+                if hasattr(self, "combo_launch_scene")
+                else (getattr(self.overlay, "launch_required_scene", "") if self.overlay else "")
+                or ""
+            ).strip()
+            if req_scene and self.slobs_client.is_connected():
+                cur_scene = ""
+                try:
+                    if hasattr(self.slobs_client, "fetch_active_scene"):
+                        info = self.slobs_client.fetch_active_scene()
+                        if isinstance(info, dict):
+                            cur_scene = str(info.get("name", "") or "").strip()
+                except Exception:
+                    pass
+                if not cur_scene:
+                    cur_scene = str(getattr(self.slobs_client, "_active_scene_name", "") or "").strip()
+                if cur_scene.lower() != req_scene.lower():
+                    ans = QMessageBox.question(
+                        self,
+                        "Wrong Active Scene",
+                        f"OBS / Streamlabs Desktop is currently on scene '{cur_scene or 'Unknown'}', "
+                        f"not your selected pre-launch scene '{req_scene}'.\n\n"
+                        f"Would you like to switch to '{req_scene}' and continue launching?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    )
+                    if ans == QMessageBox.StandardButton.Yes:
+                        try:
+                            if hasattr(self.slobs_client, "make_scene_active"):
+                                self.slobs_client.make_scene_active(req_scene)
+                                log_debug("LAUNCHPAD", f"Switched OBS/SLOBS to required pre-launch scene '{req_scene}'.")
+                        except Exception as e:
+                            self.abort_launch(f"Failed to switch to scene '{req_scene}': {e}", show_dialog=True, stop_slobs_if_live=False)
+                            return
+                    else:
+                        self.abort_launch(
+                            f"Active scene was '{cur_scene or 'Unknown'}' instead of '{req_scene}'.",
+                            show_dialog=False,
+                            stop_slobs_if_live=False,
+                        )
+                        return
 
             # 1. Start Stream in SLOBS if connected (reconnect if needed)
             if not self.slobs_client.is_connected():

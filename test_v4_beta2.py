@@ -310,6 +310,7 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             self.assertEqual(win.stacked_pages.currentIndex(), 3)
             self.assertTrue(win.btn_nav_director.isHidden())
             self.assertFalse(win.btn_nav_twitch.isHidden())
+            self.assertIn("Platform Macros", win.btn_nav_twitch.text())
             self.assertEqual(win.tab_twitch.lbl_broadcaster_channel.text(), "🎯 Target Streamer's Channel:")
 
             # Tokens & passkey preserved across switches
@@ -1411,6 +1412,54 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                 self.assertEqual(getattr(win, "_calyx_applied_theme", None), "light")
         finally:
             win.deleteLater()
+
+    def test_launchpad_required_scene_and_platform_macros_ui(self):
+        from PyQt6.QtWidgets import QMessageBox
+        from stream_launch_tab import StreamLaunchTab
+        from settings_ui import SettingsWindow
+
+        ov = _DummyOverlay()
+        ov.chronos_engine = MagicMock()
+        ov.cycler_engine = MagicMock()
+        ov.soundboard_engine = None
+        ov.launch_required_scene = "Stream Starting"
+
+        sl = MagicMock()
+        sl.is_connected.return_value = True
+        sl.get_streaming_status.return_value = "offline"
+        sl.fetch_scenes.return_value = [{"name": "In-Game"}, {"name": "Stream Starting"}]
+        sl.fetch_active_scene.return_value = {"id": "sc_game", "name": "In-Game"}
+
+        with patch("stream_launch_tab.get_streamlabs_client", return_value=sl):
+            sw = _DummySettingsWin(ov)
+            tab = StreamLaunchTab(sw)
+            try:
+                tab.refresh_telemetry()
+                self.assertEqual(tab.combo_launch_scene.currentData(), "Stream Starting")
+
+                # 1. Wrong scene + user says No -> aborts before toggleStreaming
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+                    tab._execute_launch_sequence()
+                self.assertFalse(tab._is_live)
+                sl._call_rpc.assert_not_called()
+
+                # 2. Wrong scene + user says Yes -> switches scene and launches
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    tab._execute_launch_sequence()
+                sl.make_scene_active.assert_called_with("Stream Starting")
+                self.assertTrue(tab._is_live)
+                tab.reset_to_standby(stop_timers=True)
+            finally:
+                tab.deleteLater()
+
+        # Verify Platform Macros Kick/YouTube future-idea containers
+        from settings_ui import TwitchTab
+        t_tab = TwitchTab(_DummySettingsWin(ov))
+        try:
+            self.assertTrue(hasattr(t_tab, "grp_kick_future"))
+            self.assertTrue(hasattr(t_tab, "grp_youtube_future"))
+        finally:
+            t_tab.deleteLater()
 
 
 if __name__ == "__main__":

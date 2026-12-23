@@ -999,6 +999,31 @@ class TwitchTab(QWidget):
         lay_mac.addLayout(macro_actions_layout)
 
         layout.addWidget(grp_mac)
+
+        # Group 3: Kick (Future Idea)
+        self.grp_kick_future = QGroupBox("🟢 Kick Macros (Future Idea)")
+        lay_kick = QVBoxLayout(self.grp_kick_future)
+        lbl_kick_info = QLabel(
+            "Kick chat and stream macros are planned as a future expansion. "
+            "We are looking for testers and platform info/feedback for Kick — reach out on Discord if you'd like to help test!"
+        )
+        lbl_kick_info.setWordWrap(True)
+        lbl_kick_info.setStyleSheet("font-size: 11px; opacity: 0.85;")
+        lay_kick.addWidget(lbl_kick_info)
+        layout.addWidget(self.grp_kick_future)
+
+        # Group 4: YouTube (Future Idea)
+        self.grp_youtube_future = QGroupBox("🔴 YouTube Macros (Future Idea)")
+        lay_yt = QVBoxLayout(self.grp_youtube_future)
+        lbl_yt_info = QLabel(
+            "YouTube Live chat and stream macros are planned as a future expansion. "
+            "We are looking for testers and platform info/feedback for YouTube — reach out on Discord if you'd like to help test!"
+        )
+        lbl_yt_info.setWordWrap(True)
+        lbl_yt_info.setStyleSheet("font-size: 11px; opacity: 0.85;")
+        lay_yt.addWidget(lbl_yt_info)
+        layout.addWidget(self.grp_youtube_future)
+
         layout.addStretch()
 
         for m in self.main_win.overlay.twitch_macros:
@@ -1992,7 +2017,7 @@ SIDEBAR_CATEGORIES = [
         (10, "🎙️  Auto-Clip/Markers", "btn_nav_autoclip"),
     ]),
     ("tools", "STREAM TOOLS", [
-        (3, "🟣  Twitch Macros", "btn_nav_twitch"),
+        (3, "🌐  Platform Macros", "btn_nav_twitch"),
         (15, "🌐  Multi-Platform", "btn_nav_gateway"),
         (5, "⏱️  Chronos Timers", "btn_nav_chronos"),
         (6, "📜  Rotating Text", "btn_nav_trivia"),
