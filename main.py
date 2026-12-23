@@ -2024,7 +2024,7 @@ if __name__ == '__main__':
     # Initialize and display loading splash screen immediately
     from splash_screen import LoadingSplashScreen, get_resource_path
     splash_img = get_resource_path("splash-image.png")
-    splash = LoadingSplashScreen(splash_img, min_duration_sec=5.0)
+    splash = LoadingSplashScreen(splash_img, min_duration_sec=1.5)
     splash.show()
     splash.set_status("Starting up...", 10)
     app.processEvents()

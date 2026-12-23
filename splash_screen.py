@@ -175,7 +175,7 @@ class LoadingSplashScreen(QWidget):
 
     def _start_fade_out(self, callback=None):
         self._fade_anim = QPropertyAnimation(self, b"windowOpacity")
-        self._fade_anim.setDuration(600)  # 600ms smooth fade
+        self._fade_anim.setDuration(350)  # 350ms smooth fade
         self._fade_anim.setStartValue(1.0)
         self._fade_anim.setEndValue(0.0)
         self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)

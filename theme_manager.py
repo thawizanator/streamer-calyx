@@ -774,34 +774,34 @@ def get_tooltip_stylesheet(theme: str) -> str:
         "QMessageBox QTextEdit { background-color: #0e0e10; color: #efeff1; border: 1px solid #2d2d30; }"
     )
 
-def apply_theme_to_window(window: QWidget, preference: str = "system") -> str:
+def apply_theme_to_window(window: QWidget, preference: str = "system", force: bool = False) -> str:
     """
     Applies the appropriate theme to the specified window and the global application.
     Returns the resolved effective theme ('dark' or 'light').
     """
     effective = get_effective_theme(preference)
+
+    app = QApplication.instance()
+    app_changed = bool(app and (force or getattr(app, "_calyx_applied_theme", None) != effective))
+    win_changed = bool(window and (force or getattr(window, "_calyx_applied_theme", None) != effective))
+
+    if not app_changed and not win_changed:
+        return effective
+
     palette = get_theme_palette(effective)
     stylesheet = get_theme_stylesheet(effective)
 
-    app = QApplication.instance()
-    if app:
+    if app_changed:
         app.setPalette(palette)
         app.setStyleSheet(get_tooltip_stylesheet(effective))
-    QToolTip.setPalette(palette)
+        app._calyx_applied_theme = effective
+        QToolTip.setPalette(palette)
 
-    if window:
+    if win_changed:
         window.setPalette(palette)
         window.setStyleSheet(stylesheet)
-        if hasattr(window, "tabs") and window.tabs and hasattr(window.tabs, "setStyleSheet"):
-            try:
-                window.tabs.setStyleSheet(stylesheet)
-            except Exception:
-                pass
-        if hasattr(window, "stacked_pages") and window.stacked_pages:
-            window.stacked_pages.setStyleSheet(stylesheet)
-        if hasattr(window, "sidebar_widget") and window.sidebar_widget:
-            window.sidebar_widget.setStyleSheet(stylesheet)
-        
+        window._calyx_applied_theme = effective
+
         # Apply Windows 10/11 title bar dark mode
         try:
             hwnd = window.winId()

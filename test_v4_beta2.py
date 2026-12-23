@@ -1390,6 +1390,28 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_theme_manager_caches_applied_theme_for_fast_tray_reopen(self):
+        from PyQt6.QtWidgets import QWidget
+        import theme_manager
+
+        win = QWidget()
+        try:
+            eff1 = theme_manager.apply_theme_to_window(win, "dark", force=True)
+            self.assertEqual(eff1, "dark")
+            self.assertEqual(getattr(win, "_calyx_applied_theme", None), "dark")
+
+            with patch.object(win, "setStyleSheet") as mock_ss:
+                eff2 = theme_manager.apply_theme_to_window(win, "dark")
+                self.assertEqual(eff2, "dark")
+                mock_ss.assert_not_called()
+
+                eff3 = theme_manager.apply_theme_to_window(win, "light")
+                self.assertEqual(eff3, "light")
+                mock_ss.assert_called_once()
+                self.assertEqual(getattr(win, "_calyx_applied_theme", None), "light")
+        finally:
+            win.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()
