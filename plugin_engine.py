@@ -159,9 +159,9 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "calyx.vtuber_studio",
         "name": "VTuber Avatar Studio",
-        "version": "1.0.5",
+        "version": "1.0.6",
         "author": "ThaWizanator",
-        "date": "2026-12-22",
+        "date": "2026-12-23",
         "signed": True,
         "core": False,
         "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time vowel lip-sync, procedural eye blinks & idle motion, OBS Browser Source transparency, and per-feature ON/OFF controls.",
@@ -428,8 +428,9 @@ class CalyxAPI:
         callback: Callable[[], Any],
         tooltip: str = "",
         default_enabled: bool = True,
+        deorbit_callback: Optional[Callable[[], Any]] = None,
     ) -> bool:
-        """Registers a checkbox action on the Stream Launchpad that runs when going live."""
+        """Registers a checkbox action on the Stream Launchpad that runs on Launch and optional Deorbit."""
         return self._manager.register_launch_action(
             self.plugin_id,
             action_id=action_id,
@@ -437,6 +438,7 @@ class CalyxAPI:
             callback=callback,
             tooltip=tooltip,
             default_enabled=default_enabled,
+            deorbit_callback=deorbit_callback,
         )
 
     def unregister_launch_action(self, action_id: Optional[str] = None) -> None:
@@ -954,11 +956,25 @@ class PluginManager(QObject):
         dest_dir = os.path.join(self.plugins_dir, pid)
         if pid in self._registry and not self._registry[pid]["builtin"]:
             self.unload_plugin(pid)
+        saved_config_bytes: Optional[bytes] = None
+        existing_cfg = os.path.join(dest_dir, "config.json")
+        if os.path.isfile(existing_cfg):
+            try:
+                with open(existing_cfg, "rb") as f:
+                    saved_config_bytes = f.read()
+            except OSError:
+                saved_config_bytes = None
         if os.path.exists(dest_dir):
             shutil.rmtree(dest_dir, ignore_errors=True)
         os.makedirs(dest_dir, exist_ok=True)
         with zipfile.ZipFile(archive_path, "r") as zf:
             zf.extractall(dest_dir)
+        if saved_config_bytes is not None and not os.path.exists(existing_cfg):
+            try:
+                with open(existing_cfg, "wb") as f:
+                    f.write(saved_config_bytes)
+            except OSError:
+                pass
 
         self._enabled_state[pid] = True
         self._save_state()
@@ -1334,6 +1350,7 @@ class PluginManager(QObject):
         callback: Callable[[], Any],
         tooltip: str = "",
         default_enabled: bool = True,
+        deorbit_callback: Optional[Callable[[], Any]] = None,
     ) -> bool:
         aid = str(action_id or "").strip()
         lbl = str(label or "").strip()
@@ -1354,6 +1371,7 @@ class PluginManager(QObject):
             "tooltip": str(tooltip or ""),
             "default_enabled": bool(default_enabled),
             "callback": callback,
+            "deorbit_callback": deorbit_callback if callable(deorbit_callback) else None,
         })
         self.launch_actions_changed.emit()
         return True
@@ -1401,7 +1419,23 @@ class PluginManager(QObject):
         except Exception as e:
             self._record_plugin_error(plugin_id, f"launch_action '{action_id}': {e}")
             return False, str(e)
-        return dict(svc.get("policy", {})) if svc else {}
+
+    def execute_deorbit_action(self, plugin_id: str, action_id: str) -> Tuple[bool, str]:
+        target = next(
+            (a for a in self._launch_actions if a["plugin_id"] == plugin_id and a["action_id"] == action_id),
+            None,
+        )
+        if not target:
+            return True, ""
+        cb = target.get("deorbit_callback")
+        if not callable(cb):
+            return True, ""
+        try:
+            cb()
+            return True, ""
+        except Exception as e:
+            self._record_plugin_error(plugin_id, f"deorbit_action '{action_id}': {e}")
+            return False, str(e)
 
     def list_services(self) -> List[Dict[str, Any]]:
         return [

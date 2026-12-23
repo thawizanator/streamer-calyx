@@ -1262,11 +1262,30 @@ class StreamLaunchTab(QWidget):
                 }
             """)
 
+    def _run_plugin_deorbit_actions(self):
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if not pm or not hasattr(pm, "get_launch_actions") or not hasattr(pm, "execute_deorbit_action"):
+            return
+        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        for act in pm.get_launch_actions():
+            if not callable(act.get("deorbit_callback")):
+                continue
+            key = act["key"]
+            chk = self._plugin_launch_checks.get(key) if hasattr(self, "_plugin_launch_checks") else None
+            is_enabled = chk.isChecked() if chk is not None else bool(saved.get(key, act.get("default_enabled", True)))
+            if not is_enabled:
+                continue
+            ok, err = pm.execute_deorbit_action(act["plugin_id"], act["action_id"])
+            if not ok:
+                log_debug("LAUNCHPAD", f"Plugin deorbit action '{key}' error: {err}")
+
     def reset_to_standby(self, stop_timers: bool = True):
         """Public method to return Launchpad to Standby mode, resetting button appearance and timers."""
         import time as _t
         self._standby_grace_until = _t.time() + 10.0
         self._plugin_launch_actions_ran = False
+        if stop_timers:
+            self._run_plugin_deorbit_actions()
         self._set_live_state(False, stop_timers=stop_timers)
 
     def _on_slobs_streaming_status(self, status: str):
