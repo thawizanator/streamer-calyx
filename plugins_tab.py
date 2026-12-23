@@ -188,7 +188,7 @@ class PluginsTab(QWidget):
         self.catalog_lay.setSpacing(6)
 
         cat_hdr = QHBoxLayout()
-        lbl_cat_info = QLabel("Available official plugins fetched from GitHub and the Calyx Website Catalog. Click <b>Install</b> to download &amp; verify:")
+        lbl_cat_info = QLabel("Available official plugins fetched from GitHub and the Calyx Website Catalog (<b>only certified plugins shown</b>). Click <b>Install</b> to download &amp; verify:")
         lbl_cat_info.setWordWrap(True)
         lbl_cat_info.setStyleSheet("font-size: 11px; opacity: 0.85;")
         cat_hdr.addWidget(lbl_cat_info, 1)
@@ -199,7 +199,7 @@ class PluginsTab(QWidget):
         self.catalog_lay.addLayout(cat_hdr)
 
         self.tbl_catalog = QTableWidget(0, 8)
-        self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Signed", "Action"])
+        self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Cert", "Action"])
         self.tbl_catalog.setAlternatingRowColors(True)
         self.tbl_catalog.setShowGrid(True)
         self.tbl_catalog.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -207,7 +207,8 @@ class PluginsTab(QWidget):
         self.tbl_catalog.verticalHeader().setVisible(False)
         self.tbl_catalog.setFixedHeight(220)
         hdr = self.tbl_catalog.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.tbl_catalog.setColumnWidth(0, 185)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
@@ -378,8 +379,10 @@ class PluginsTab(QWidget):
             author_item = QTableWidgetItem(str(entry.get("author", "Streamer Calyx")))
             date_item = QTableWidgetItem(str(entry.get("date", "—")))
             ver_item = QTableWidgetItem(f"v{entry.get('version', '1.0.0')}")
-            is_signed = bool(entry.get("signed", True))
-            signed_item = QTableWidgetItem("✅ SHA-256" if is_signed else "⚠️ Unsigned")
+            is_cert = bool(entry.get("certified", entry.get("signed", True)))
+            cert_item = QTableWidgetItem("🛡️" if is_cert else "⚠️")
+            cert_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            cert_item.setToolTip("Certified & SHA-256 Verified" if is_cert else "Uncertified")
 
             self.tbl_catalog.setItem(row, 0, name_item)
             self.tbl_catalog.setItem(row, 1, type_item)
@@ -387,7 +390,7 @@ class PluginsTab(QWidget):
             self.tbl_catalog.setItem(row, 3, author_item)
             self.tbl_catalog.setItem(row, 4, date_item)
             self.tbl_catalog.setItem(row, 5, ver_item)
-            self.tbl_catalog.setItem(row, 6, signed_item)
+            self.tbl_catalog.setItem(row, 6, cert_item)
 
             if entry.get("installed"):
                 lbl_inst = QLabel(" ✅ Installed ")

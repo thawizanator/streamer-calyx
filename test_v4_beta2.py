@@ -1309,7 +1309,8 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                     self.assertEqual(tab.grp_catalog.title(), "☁️ Official Plugins")
                     self.assertEqual(tab.tbl_catalog.columnCount(), 8)
                     headers = [tab.tbl_catalog.horizontalHeaderItem(i).text() for i in range(8)]
-                    self.assertEqual(headers, ["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Signed", "Action"])
+                    self.assertEqual(headers, ["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Cert", "Action"])
+                    self.assertGreaterEqual(tab.tbl_catalog.columnWidth(0), 180)
                     tab.refresh_catalog()
                     self.assertEqual(tab.tbl_catalog.rowCount(), 2)
                     types = {tab.tbl_catalog.item(r, 1).text() for r in range(2)}
