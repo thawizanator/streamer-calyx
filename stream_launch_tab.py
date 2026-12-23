@@ -330,6 +330,18 @@ class StreamLaunchTab(QWidget):
         chk_row2.addStretch()
         opt_layout.addLayout(chk_row2)
 
+        self._plugin_launch_checks = {}
+        self.plugin_launch_layout = QVBoxLayout()
+        self.plugin_launch_layout.setContentsMargins(0, 2, 0, 0)
+        self.plugin_launch_layout.setSpacing(4)
+        opt_layout.addLayout(self.plugin_launch_layout)
+        self._rebuild_plugin_launch_actions()
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if pm and hasattr(pm, "launch_actions_changed"):
+            pm.launch_actions_changed.connect(self._rebuild_plugin_launch_actions)
+        if pm and hasattr(pm, "launch_abort_requested"):
+            pm.launch_abort_requested.connect(self._on_plugin_abort_requested)
+
         self.lbl_chk_gateway = QLabel("• 🌐 Armed Destinations: <b>Twitch</b>")
         self.lbl_chk_gateway.setWordWrap(True)
         self.lbl_chk_gateway.setStyleSheet("font-size: 11px; color: #efeff1;")
@@ -1011,91 +1023,191 @@ class StreamLaunchTab(QWidget):
                         pass
                 self.reset_to_standby(stop_timers=True)
 
+    def _rebuild_plugin_launch_actions(self):
+        if not hasattr(self, "plugin_launch_layout"):
+            return
+        while self.plugin_launch_layout.count() > 0:
+            item = self.plugin_launch_layout.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+        self._plugin_launch_checks.clear()
+
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if not pm or not hasattr(pm, "get_launch_actions"):
+            return
+        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        if not isinstance(saved, dict):
+            saved = {}
+
+        for act in pm.get_launch_actions():
+            key = act["key"]
+            chk = QCheckBox(act["label"])
+            chk.setStyleSheet("font-size: 11px; color: #efeff1;")
+            if act.get("tooltip"):
+                chk.setToolTip(act["tooltip"])
+            chk.setChecked(bool(saved.get(key, act.get("default_enabled", True))))
+            chk.toggled.connect(lambda checked, k=key: self._on_plugin_launch_option_toggled(k, checked))
+            self.plugin_launch_layout.addWidget(chk)
+            self._plugin_launch_checks[key] = chk
+
+    def _on_plugin_launch_option_toggled(self, key: str, checked: bool):
+        if self.overlay:
+            lpa = getattr(self.overlay, "launch_plugin_actions", None)
+            if not isinstance(lpa, dict):
+                lpa = {}
+                self.overlay.launch_plugin_actions = lpa
+            lpa[key] = bool(checked)
+            if hasattr(self.overlay, "save_settings"):
+                self.overlay.save_settings()
+        log_debug("LAUNCHPAD", f"Plugin launch option '{key}' -> {bool(checked)}")
+
+    def _on_plugin_abort_requested(self, source_id: str, reason: str):
+        if getattr(self, "_executing_launch", False):
+            return
+        if self._is_live:
+            self.abort_launch(f"[{source_id}] {reason}", show_dialog=True, stop_slobs_if_live=True)
+
+    def _run_plugin_launch_actions(self) -> tuple:
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if not pm or not hasattr(pm, "get_launch_actions"):
+            return True, ""
+        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        for act in pm.get_launch_actions():
+            key = act["key"]
+            chk = self._plugin_launch_checks.get(key) if hasattr(self, "_plugin_launch_checks") else None
+            is_enabled = chk.isChecked() if chk is not None else bool(saved.get(key, act.get("default_enabled", True)))
+            if not is_enabled:
+                continue
+            ok, err = pm.execute_launch_action(act["plugin_id"], act["action_id"])
+            if not ok:
+                pname = act.get("plugin_name") or act["plugin_id"]
+                return False, f"{pname}: {err}"
+        return True, ""
+
+    def abort_launch(self, reason: str, show_dialog: bool = True, stop_slobs_if_live: bool = True):
+        """Aborts an active or in-progress launch on plugin or Calyx core error."""
+        self._launch_grace_until = 0.0
+        self._plugin_launch_actions_ran = False
+        log_debug("LAUNCHPAD", f"LAUNCH ABORTED: {reason}")
+        if stop_slobs_if_live and self.slobs_client and self.slobs_client.is_connected():
+            try:
+                cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
+                if cur_status in ("live", "starting"):
+                    self.slobs_client._call_rpc("stopStreaming", "StreamingService")
+            except Exception:
+                pass
+        self.reset_to_standby(stop_timers=True)
+        if hasattr(self.overlay, "flash_temporary_alert"):
+            self.overlay.flash_temporary_alert(duration_ms=1500, color=QColor("#ef4444"))
+        if hasattr(self.overlay, "show_hud_toast"):
+            self.overlay.show_hud_toast(f"🛑 Launch Aborted: {reason}", False)
+        if show_dialog:
+            QMessageBox.warning(self, "Stream Launch Aborted", f"Go for Launch was aborted due to an error:\n\n{reason}")
+
     def _start_launch_automation_tools(self):
-        """Starts Chronos and Trivia/Text Cycler if their Launchpad auto-start options are enabled."""
+        """Starts Chronos, Trivia/Text Cycler, and checked plugin launch actions."""
         if not self.overlay:
             return
+        if not getattr(self, "_plugin_launch_actions_ran", False):
+            ok, err = self._run_plugin_launch_actions()
+            if not ok:
+                self.abort_launch(err, show_dialog=True, stop_slobs_if_live=True)
+                return
+            self._plugin_launch_actions_ran = True
+
         start_chrono = self.chk_launch_chrono.isChecked() if hasattr(self, "chk_launch_chrono") else getattr(self.overlay, "launch_start_chrono", True)
         if start_chrono:
             if hasattr(self.overlay, "chronos_engine") and self.overlay.chronos_engine:
-                try:
-                    self.overlay.chronos_engine.start()
-                    log_debug("LAUNCHPAD", "Started Chronos stream timers.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Chronos start error: {e}")
+                self.overlay.chronos_engine.start()
+                log_debug("LAUNCHPAD", "Started Chronos stream timers.")
         else:
             log_debug("LAUNCHPAD", "Skipping Chronos start (launch option unchecked).")
 
         start_trivia = self.chk_launch_trivia.isChecked() if hasattr(self, "chk_launch_trivia") else getattr(self.overlay, "launch_start_trivia", True)
         if start_trivia:
             if hasattr(self.overlay, "cycler_engine") and self.overlay.cycler_engine:
-                try:
-                    self.overlay.cycler_engine.start()
-                    log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Cycler start error: {e}")
+                self.overlay.cycler_engine.start()
+                log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
         else:
             log_debug("LAUNCHPAD", "Skipping Trivia Cycler start (launch option unchecked).")
 
     def _execute_launch_sequence(self):
         # Trigger Launch!
         import time as _t
-        self._launch_grace_until = _t.time() + 15.0
-        log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
+        self._executing_launch = True
+        try:
+            self._launch_grace_until = _t.time() + 15.0
+            log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
 
-        # Rotate Auto-Clip & Moments logs for this new stream session
-        if self.overlay:
-            ac = getattr(self.overlay, "auto_clip_engine", None)
-            if ac and hasattr(ac, "start_new_session_log"):
-                ac.start_new_session_log()
-            ml = getattr(self.overlay, "moments_logger", None)
-            if ml and hasattr(ml, "reset_session"):
-                ml.reset_session()
-        
-        # 1. Start Stream in SLOBS if connected (reconnect if needed)
-        if not self.slobs_client.is_connected():
-            try:
-                self.slobs_client.connect_client()
-            except Exception:
-                pass
-        if self.slobs_client.is_connected():
-            try:
-                cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
-                if cur_status not in ("live", "starting"):
-                    if getattr(self.slobs_client, "_mode", "local") == "remote":
-                        self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
+            # 0. Run checked Plugin Launchpad Actions first (so plugins can abort before going live)
+            ok_plugins, plugin_err = self._run_plugin_launch_actions()
+            if not ok_plugins:
+                self.abort_launch(plugin_err, show_dialog=True, stop_slobs_if_live=False)
+                return
+            self._plugin_launch_actions_ran = True
+
+            # Rotate Auto-Clip & Moments logs for this new stream session
+            if self.overlay:
+                ac = getattr(self.overlay, "auto_clip_engine", None)
+                if ac and hasattr(ac, "start_new_session_log"):
+                    ac.start_new_session_log()
+                ml = getattr(self.overlay, "moments_logger", None)
+                if ml and hasattr(ml, "reset_session"):
+                    ml.reset_session()
+
+            # 1. Start Stream in SLOBS if connected (reconnect if needed)
+            if not self.slobs_client.is_connected():
+                try:
+                    self.slobs_client.connect_client()
+                except Exception:
+                    pass
+            if self.slobs_client.is_connected():
+                try:
+                    cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
+                    if cur_status not in ("live", "starting"):
+                        if getattr(self.slobs_client, "_mode", "local") == "remote":
+                            res = self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
+                        else:
+                            res = self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
+                        if res is False:
+                            raise RuntimeError("OBS / Streamlabs Desktop rejected toggleStreaming.")
+                        log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
                     else:
-                        self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
-                    log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
-                else:
-                    log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
-            except Exception as e:
-                log_debug("LAUNCHPAD", f"Error toggling streaming: {e}")
-        else:
-            log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
+                        log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
+                except Exception as e:
+                    self.abort_launch(f"Broadcast start failed: {e}", show_dialog=True, stop_slobs_if_live=False)
+                    return
+            else:
+                log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
 
-        # 2 & 3. Start Chronos Timers and Rotating Trivia Cycler (if options enabled)
-        self._start_launch_automation_tools()
-
-        # 4. Flash temporary green confirmation border
-        if hasattr(self.overlay, "flash_temporary_alert"):
-            self.overlay.flash_temporary_alert(duration_ms=2000, color=QColor("#22c55e"))
-
-        # 5. Play chime
-        if hasattr(self.overlay, "soundboard_engine") and self.overlay.soundboard_engine:
+            # 2 & 3. Start Chronos Timers and Rotating Trivia Cycler (if options enabled)
             try:
-                self.overlay.soundboard_engine.play_marker_chime()
-            except Exception:
-                pass
+                self._start_launch_automation_tools()
+            except Exception as e:
+                self.abort_launch(f"Launch automation error: {e}", show_dialog=True, stop_slobs_if_live=True)
+                return
 
-        # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
-        if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
-            if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
-                self.overlay.dispatch_discord_webhook(force=False)
+            # 4. Flash temporary green confirmation border
+            if hasattr(self.overlay, "flash_temporary_alert"):
+                self.overlay.flash_temporary_alert(duration_ms=2000, color=QColor("#22c55e"))
 
-        self._set_live_state(True)
-        if hasattr(self.overlay, "show_hud_toast"):
-            self.overlay.show_hud_toast("🚀 STREAM LAUNCH INITIATED! Good luck with your broadcast!", True)
+            # 5. Play chime
+            if hasattr(self.overlay, "soundboard_engine") and self.overlay.soundboard_engine:
+                try:
+                    self.overlay.soundboard_engine.play_marker_chime()
+                except Exception:
+                    pass
+
+            # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
+            if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
+                if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
+                    self.overlay.dispatch_discord_webhook(force=False)
+
+            self._set_live_state(True)
+            if hasattr(self.overlay, "show_hud_toast"):
+                self.overlay.show_hud_toast("🚀 STREAM LAUNCH INITIATED! Good luck with your broadcast!", True)
+        finally:
+            self._executing_launch = False
 
     def _set_live_state(self, is_live: bool, stop_timers: bool = True):
         """Updates internal state, status indicator, button style, and optionally stops timers."""
@@ -1154,6 +1266,7 @@ class StreamLaunchTab(QWidget):
         """Public method to return Launchpad to Standby mode, resetting button appearance and timers."""
         import time as _t
         self._standby_grace_until = _t.time() + 10.0
+        self._plugin_launch_actions_ran = False
         self._set_live_state(False, stop_timers=stop_timers)
 
     def _on_slobs_streaming_status(self, status: str):

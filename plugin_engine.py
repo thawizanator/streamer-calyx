@@ -158,9 +158,9 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "calyx.vtuber_studio",
         "name": "VTuber Avatar Studio",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "author": "ThaWizanator",
-        "date": "2026-12-21",
+        "date": "2026-12-22",
         "signed": True,
         "core": False,
         "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time vowel lip-sync, procedural eye blinks & idle motion, OBS Browser Source transparency, and per-feature ON/OFF controls.",
@@ -420,6 +420,31 @@ class CalyxAPI:
     def list_services(self) -> List[Dict[str, Any]]:
         return self._manager.list_services()
 
+    def register_launch_action(
+        self,
+        action_id: str,
+        label: str,
+        callback: Callable[[], Any],
+        tooltip: str = "",
+        default_enabled: bool = True,
+    ) -> bool:
+        """Registers a checkbox action on the Stream Launchpad that runs when going live."""
+        return self._manager.register_launch_action(
+            self.plugin_id,
+            action_id=action_id,
+            label=label,
+            callback=callback,
+            tooltip=tooltip,
+            default_enabled=default_enabled,
+        )
+
+    def unregister_launch_action(self, action_id: Optional[str] = None) -> None:
+        self._manager.unregister_launch_action(self.plugin_id, action_id)
+
+    def abort_launch(self, reason: str = "Plugin requested launch abort") -> None:
+        """Aborts an in-progress Stream Launchpad launch with a user-visible reason."""
+        self._manager.abort_launch(self.plugin_id, reason)
+
     def list_installed_plugins(self) -> List[Dict[str, Any]]:
         return [
             {
@@ -640,6 +665,8 @@ class PluginManager(QObject):
     catalog_updated = pyqtSignal()
     plugin_error = pyqtSignal(str, str)  # (plugin_id, error_msg)
     services_changed = pyqtSignal()
+    launch_actions_changed = pyqtSignal()
+    launch_abort_requested = pyqtSignal(str, str)  # (source_id, reason)
 
     def __init__(self, overlay: Any = None, plugins_dir: str = PLUGINS_ROOT_DIR, parent=None):
         super().__init__(parent)
@@ -655,6 +682,8 @@ class PluginManager(QObject):
         self._hotkey_hooks: Dict[str, List[Any]] = {}
         self._role_suspended_plugins: set[str] = set()
         self._services: Dict[str, Dict[str, Any]] = {}
+        self._launch_actions: List[Dict[str, Any]] = []
+        self._launch_abort_reason: Optional[str] = None
         self._errors: Dict[str, str] = {}
         self._settings_window: Any = None
         self._remote_catalog: List[Dict[str, Any]] = [dict(e) for e in CORE_PLUGIN_CATALOG]
@@ -814,8 +843,9 @@ class PluginManager(QObject):
         info = self._registry.get(plugin_id)
         if not info:
             return
-        # Remove event subscriptions, command handlers, services & hotkeys
+        # Remove event subscriptions, command handlers, services, launchpad actions & hotkeys
         self.unregister_service(plugin_id)
+        self.unregister_launch_action(plugin_id)
         for ev, subs in list(self._event_listeners.items()):
             self._event_listeners[ev] = [(pid, cb) for pid, cb in subs if pid != plugin_id]
         for cmd, subs in list(self._command_listeners.items()):
@@ -1248,6 +1278,85 @@ class PluginManager(QObject):
 
     def get_service_policy(self, service_name: str) -> Dict[str, Any]:
         svc = self._services.get(str(service_name or "").strip().lower())
+
+    # ------------------------------------------------------------------
+    # Stream Launchpad Plugin Actions & Abort Hooks
+    # ------------------------------------------------------------------
+    def register_launch_action(
+        self,
+        plugin_id: str,
+        action_id: str,
+        label: str,
+        callback: Callable[[], Any],
+        tooltip: str = "",
+        default_enabled: bool = True,
+    ) -> bool:
+        aid = str(action_id or "").strip()
+        lbl = str(label or "").strip()
+        if not aid or not lbl or not callable(callback):
+            return False
+        info = self._registry.get(plugin_id, {})
+        plugin_name = (info.get("manifest") or {}).get("name", plugin_id)
+        self._launch_actions = [
+            a for a in self._launch_actions
+            if not (a["plugin_id"] == plugin_id and a["action_id"] == aid)
+        ]
+        self._launch_actions.append({
+            "key": f"{plugin_id}:{aid}",
+            "plugin_id": plugin_id,
+            "plugin_name": plugin_name,
+            "action_id": aid,
+            "label": lbl,
+            "tooltip": str(tooltip or ""),
+            "default_enabled": bool(default_enabled),
+            "callback": callback,
+        })
+        self.launch_actions_changed.emit()
+        return True
+
+    def unregister_launch_action(self, plugin_id: str, action_id: Optional[str] = None) -> None:
+        before = len(self._launch_actions)
+        if action_id is None:
+            self._launch_actions = [a for a in self._launch_actions if a["plugin_id"] != plugin_id]
+        else:
+            aid = str(action_id).strip()
+            self._launch_actions = [
+                a for a in self._launch_actions
+                if not (a["plugin_id"] == plugin_id and a["action_id"] == aid)
+            ]
+        if len(self._launch_actions) != before:
+            self.launch_actions_changed.emit()
+
+    def get_launch_actions(self) -> List[Dict[str, Any]]:
+        return [dict(a) for a in self._launch_actions]
+
+    def abort_launch(self, source_id: str, reason: str = "") -> None:
+        msg = str(reason or "").strip() or f"{source_id} requested launch abort."
+        self._launch_abort_reason = msg
+        log_debug("LAUNCHPAD", f"Launch abort requested by '{source_id}': {msg}")
+        self.launch_abort_requested.emit(str(source_id), msg)
+
+    def execute_launch_action(self, plugin_id: str, action_id: str) -> Tuple[bool, str]:
+        target = next(
+            (a for a in self._launch_actions if a["plugin_id"] == plugin_id and a["action_id"] == action_id),
+            None,
+        )
+        if not target:
+            return True, ""
+        self._launch_abort_reason = None
+        try:
+            res = target["callback"]()
+            if self._launch_abort_reason:
+                return False, self._launch_abort_reason
+            if res is False:
+                return False, f"{target['label']} failed to start."
+            if isinstance(res, (tuple, list)) and len(res) >= 1 and res[0] is False:
+                err_msg = str(res[1]) if len(res) > 1 and res[1] else f"{target['label']} failed to start."
+                return False, err_msg
+            return True, ""
+        except Exception as e:
+            self._record_plugin_error(plugin_id, f"launch_action '{action_id}': {e}")
+            return False, str(e)
         return dict(svc.get("policy", {})) if svc else {}
 
     def list_services(self) -> List[Dict[str, Any]]:

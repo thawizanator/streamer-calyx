@@ -1179,6 +1179,95 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         finally:
             tab.deleteLater()
 
+    def test_plugin_launchpad_checkbox_and_launch_abort(self):
+        import tempfile
+        import shutil
+        from PyQt6.QtWidgets import QMessageBox
+        from plugin_engine import PluginManager, CalyxAPI
+        from stream_launch_tab import StreamLaunchTab
+
+        tmp = tempfile.mkdtemp(prefix="calyx_pm_launch_")
+        try:
+            ov = _DummyOverlay()
+            ov.chronos_engine = MagicMock()
+            ov.cycler_engine = MagicMock()
+            ov.soundboard_engine = None
+            ov.launch_plugin_actions = {}
+
+            pm = PluginManager(overlay=ov, plugins_dir=tmp)
+            ov.plugin_manager = pm
+            pm._registry["calyx.vtuber_studio"] = {
+                "manifest": {"id": "calyx.vtuber_studio", "name": "VTuber Studio", "permissions": []},
+                "builtin": False,
+                "path": "",
+                "enabled": True,
+                "instance": None,
+                "api": None,
+                "widget": None,
+            }
+            api = CalyxAPI("calyx.vtuber_studio", pm._registry["calyx.vtuber_studio"]["manifest"], ov, pm, os.path.join(tmp, "data"))
+
+            sl = MagicMock()
+            sl.is_connected.return_value = True
+            sl.get_streaming_status.return_value = "offline"
+            sl.fetch_scenes.return_value = []
+
+            with patch("stream_launch_tab.get_streamlabs_client", return_value=sl):
+                sw = _DummySettingsWin(ov)
+                tab = StreamLaunchTab(sw)
+                try:
+                    called = []
+                    api.register_launch_action(
+                        "activate_vtuber",
+                        "🎭 Activate VTuber Studio",
+                        lambda: called.append(True),
+                        tooltip="Start VTuber on launch",
+                        default_enabled=True,
+                    )
+                    key = "calyx.vtuber_studio:activate_vtuber"
+                    self.assertIn(key, tab._plugin_launch_checks)
+                    self.assertTrue(tab._plugin_launch_checks[key].isChecked())
+
+                    # 1. Checked plugin launch action runs on Go for Launch
+                    tab._execute_launch_sequence()
+                    self.assertEqual(called, [True])
+                    self.assertTrue(tab._is_live)
+                    tab.reset_to_standby(stop_timers=True)
+
+                    # 2. Plugin returning (False, reason) aborts launch before toggleStreaming
+                    sl._call_rpc.reset_mock()
+                    api.register_launch_action(
+                        "activate_vtuber",
+                        "🎭 Activate VTuber Studio",
+                        lambda: (False, "VRM model missing"),
+                    )
+                    with patch.object(QMessageBox, "warning") as mock_warn:
+                        tab._execute_launch_sequence()
+                        mock_warn.assert_called_once()
+                    self.assertFalse(tab._is_live)
+                    sl._call_rpc.assert_not_called()
+
+                    # 3. Calyx core toggleStreaming error aborts launch
+                    api.register_launch_action(
+                        "activate_vtuber",
+                        "🎭 Activate VTuber Studio",
+                        lambda: True,
+                    )
+                    sl._call_rpc.side_effect = RuntimeError("SLOBS pipe error")
+                    with patch.object(QMessageBox, "warning") as mock_warn2:
+                        tab._execute_launch_sequence()
+                        mock_warn2.assert_called_once()
+                    self.assertFalse(tab._is_live)
+                    ov.chronos_engine.stop.assert_called()
+
+                    # 4. Unloading plugin removes its Launchpad checkbox
+                    pm.unload_plugin("calyx.vtuber_studio")
+                    self.assertNotIn(key, tab._plugin_launch_checks)
+                finally:
+                    tab.deleteLater()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

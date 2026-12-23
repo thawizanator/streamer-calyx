@@ -698,6 +698,7 @@ class RedBorderOverlay(QMainWindow):
         self.launch_checklist = []
         self.launch_start_chrono = True
         self.launch_start_trivia = True
+        self.launch_plugin_actions = {}
 
         # v4.0.0-beta.2 Role Profile, Creator Socials & Personal Discord Going-Live Webhook
         from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, deobfuscate_webhook_url
@@ -761,6 +762,8 @@ class RedBorderOverlay(QMainWindow):
                     self.launch_checklist = d.get("launch_checklist", [])
                     self.launch_start_chrono = d.get("launch_start_chrono", True)
                     self.launch_start_trivia = d.get("launch_start_trivia", True)
+                    raw_lpa = d.get("launch_plugin_actions", {})
+                    self.launch_plugin_actions = dict(raw_lpa) if isinstance(raw_lpa, dict) else {}
                     set_debug_mode(self.debug_mode)
 
                     self.twitch_channel = d.get("twitch_channel", "")
@@ -897,6 +900,7 @@ class RedBorderOverlay(QMainWindow):
             "launch_checklist": getattr(self, "launch_checklist", []),
             "launch_start_chrono": getattr(self, "launch_start_chrono", True),
             "launch_start_trivia": getattr(self, "launch_start_trivia", True),
+            "launch_plugin_actions": dict(getattr(self, "launch_plugin_actions", {}) or {}),
             "role_profile": getattr(self, "role_profile", "streamer"),
             "director_subrole": getattr(self, "director_subrole", "p2p"),
             "unlocked_tab_overrides": list(getattr(self, "unlocked_tab_overrides", []) or []),
