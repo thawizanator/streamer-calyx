@@ -75,7 +75,7 @@ PERMISSION_DESCRIPTIONS: Dict[str, str] = {
 }
 
 CORE_PLUGIN_BASE_URL = "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins"
-WEBSITE_PLUGIN_CATALOG_URL = "https://streamercalyx.com/api/plugins/catalog.json"
+WEBSITE_PLUGIN_CATALOG_URL = "https://calyx.twd-development.com/api/plugins/catalog.json"
 
 CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {

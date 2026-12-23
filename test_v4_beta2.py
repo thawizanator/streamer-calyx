@@ -1299,7 +1299,7 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                     "signed": True,
                     "core": False,
                     "location": "Calyx Website",
-                    "download_url": "https://streamercalyx.com/plugins/cool.calyxplugin",
+                    "download_url": "https://calyx.twd-development.com/plugins/cool.calyxplugin",
                 },
             ]
             with patch.object(pm, "refresh_core_catalog_async"):
@@ -1332,7 +1332,7 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                         "version": "1.0.0",
                         "author": "VerifiedDev",
                         "certified": True,
-                        "download_url": "https://streamercalyx.com/p1.calyxplugin",
+                        "download_url": "https://calyx.twd-development.com/p1.calyxplugin",
                     },
                     {
                         "id": "web.uncertified_plugin",
@@ -1340,7 +1340,7 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                         "version": "1.0.0",
                         "author": "RandomDev",
                         "certified": False,
-                        "download_url": "https://streamercalyx.com/p2.calyxplugin",
+                        "download_url": "https://calyx.twd-development.com/p2.calyxplugin",
                     },
                 ]
             }
