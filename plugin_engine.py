@@ -75,6 +75,7 @@ PERMISSION_DESCRIPTIONS: Dict[str, str] = {
 }
 
 CORE_PLUGIN_BASE_URL = "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins"
+WEBSITE_PLUGIN_CATALOG_URL = "https://streamercalyx.com/api/plugins/catalog.json"
 
 CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
@@ -1016,37 +1017,77 @@ class PluginManager(QObject):
         return out
 
     def refresh_core_catalog_async(self):
-        """Fetches the latest plugins/catalog.json from GitHub in a background thread."""
+        """Fetches the latest plugins/catalog.json from GitHub and the Calyx Website catalog in a background thread."""
         import threading
         import urllib.request
 
         def _fetch():
-            urls = [
+            github_urls = [
                 "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/catalog.json",
                 "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins/catalog.json",
             ]
-            for url in urls:
+            merged_by_id: Dict[str, Dict[str, Any]] = {}
+            for url in github_urls:
                 try:
                     req = urllib.request.Request(url, headers={"User-Agent": "StreamerCalyx-Catalog/1.0"})
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                     if isinstance(data, list) and data:
-                        self._remote_catalog = data
-                        self.catalog_updated.emit()
-                        return
+                        for entry in data:
+                            if isinstance(entry, dict) and entry.get("id"):
+                                merged_by_id[entry["id"]] = {
+                                    **entry,
+                                    "core": bool(entry.get("core", True)),
+                                    "location": str(entry.get("location") or entry.get("source") or "GitHub"),
+                                }
+                        break
                 except Exception:
                     continue
+
+            if not merged_by_id:
+                for entry in CORE_PLUGIN_CATALOG:
+                    merged_by_id[entry["id"]] = {
+                        **entry,
+                        "core": bool(entry.get("core", True)),
+                        "location": str(entry.get("location") or "GitHub"),
+                    }
+
+            website_url = os.environ.get("CALYX_WEBSITE_CATALOG_URL", WEBSITE_PLUGIN_CATALOG_URL).strip()
+            if website_url:
+                try:
+                    req = urllib.request.Request(website_url, headers={"User-Agent": "StreamerCalyx-Catalog/1.0"})
+                    with urllib.request.urlopen(req, timeout=8) as resp:
+                        wdata = json.loads(resp.read().decode("utf-8"))
+                    wlist = wdata.get("plugins", []) if isinstance(wdata, dict) else wdata
+                    if isinstance(wlist, list):
+                        for entry in wlist:
+                            if isinstance(entry, dict) and entry.get("id"):
+                                pid = entry["id"]
+                                if pid not in merged_by_id:
+                                    merged_by_id[pid] = {
+                                        **entry,
+                                        "core": bool(entry.get("core", False)),
+                                        "location": str(entry.get("location") or entry.get("source") or "Calyx Website"),
+                                    }
+                except Exception:
+                    pass
+
+            if merged_by_id:
+                self._remote_catalog = list(merged_by_id.values())
+                self.catalog_updated.emit()
 
         threading.Thread(target=_fetch, daemon=True).start()
 
     def list_core_catalog(self) -> List[Dict[str, Any]]:
-        """Returns the official downloadable core plugins with current install status."""
+        """Returns official downloadable plugins (GitHub & Calyx Website) with install status."""
         out = []
         for entry in self._remote_catalog:
             pid = entry["id"]
             installed_info = self._registry.get(pid)
             out.append({
                 **entry,
+                "core": bool(entry.get("core", True)),
+                "location": str(entry.get("location") or entry.get("source") or "GitHub"),
                 "installed": installed_info is not None,
                 "enabled": bool(installed_info["enabled"]) if installed_info else False,
                 "loaded": bool(installed_info and installed_info["instance"] is not None),

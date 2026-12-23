@@ -1268,6 +1268,59 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_official_plugins_table_type_and_location_columns(self):
+        import tempfile
+        import shutil
+        from plugin_engine import PluginManager
+        from plugins_tab import PluginsTab
+
+        tmp = tempfile.mkdtemp(prefix="calyx_ptab_")
+        try:
+            ov = _DummyOverlay()
+            pm = PluginManager(overlay=ov, plugins_dir=tmp)
+            pm._remote_catalog = [
+                {
+                    "id": "calyx.ending_credits",
+                    "name": "Ending Credits",
+                    "version": "1.0.0",
+                    "author": "Streamer Calyx",
+                    "date": "2026-11-24",
+                    "signed": True,
+                    "core": True,
+                    "location": "GitHub",
+                    "download_url": "https://example.com/ec.calyxplugin",
+                },
+                {
+                    "id": "community.cool_addon",
+                    "name": "Cool Addon",
+                    "version": "2.1.0",
+                    "author": "CreatorDev",
+                    "date": "2026-12-22",
+                    "signed": True,
+                    "core": False,
+                    "location": "Calyx Website",
+                    "download_url": "https://streamercalyx.com/plugins/cool.calyxplugin",
+                },
+            ]
+            with patch.object(pm, "refresh_core_catalog_async"):
+                sw = _DummySettingsWin(ov)
+                tab = PluginsTab(sw, pm)
+                try:
+                    self.assertEqual(tab.grp_catalog.title(), "☁️ Official Plugins")
+                    self.assertEqual(tab.tbl_catalog.columnCount(), 8)
+                    headers = [tab.tbl_catalog.horizontalHeaderItem(i).text() for i in range(8)]
+                    self.assertEqual(headers, ["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Signed", "Action"])
+                    tab.refresh_catalog()
+                    self.assertEqual(tab.tbl_catalog.rowCount(), 2)
+                    types = {tab.tbl_catalog.item(r, 1).text() for r in range(2)}
+                    locs = {tab.tbl_catalog.item(r, 2).text() for r in range(2)}
+                    self.assertEqual(types, {"Core", "3rd Party"})
+                    self.assertEqual(locs, {"GitHub", "Calyx Website"})
+                finally:
+                    tab.deleteLater()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

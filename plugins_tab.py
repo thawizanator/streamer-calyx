@@ -182,24 +182,24 @@ class PluginsTab(QWidget):
         self.list_lay.setSpacing(8)
         lay.addWidget(self.grp_list)
 
-        # 3. Official Core Plugins (On-Demand GitHub Catalog Spreadsheet)
-        self.grp_catalog = QGroupBox("☁️ Official Core Plugins (GitHub Catalog)")
+        # 3. Official Plugins (GitHub & Calyx Website Catalog Spreadsheet)
+        self.grp_catalog = QGroupBox("☁️ Official Plugins")
         self.catalog_lay = QVBoxLayout(self.grp_catalog)
         self.catalog_lay.setSpacing(6)
 
         cat_hdr = QHBoxLayout()
-        lbl_cat_info = QLabel("Available official plugins fetched from GitHub. Click <b>Install</b> to download &amp; verify:")
+        lbl_cat_info = QLabel("Available official plugins fetched from GitHub and the Calyx Website Catalog. Click <b>Install</b> to download &amp; verify:")
         lbl_cat_info.setWordWrap(True)
         lbl_cat_info.setStyleSheet("font-size: 11px; opacity: 0.85;")
         cat_hdr.addWidget(lbl_cat_info, 1)
 
-        self.btn_refresh_cat = QPushButton("🔄 Refresh from GitHub")
+        self.btn_refresh_cat = QPushButton("🔄 Refresh Catalog")
         self.btn_refresh_cat.clicked.connect(self._on_refresh_github_catalog)
         cat_hdr.addWidget(self.btn_refresh_cat)
         self.catalog_lay.addLayout(cat_hdr)
 
-        self.tbl_catalog = QTableWidget(0, 6)
-        self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Author", "Date", "Version", "Signed", "Action"])
+        self.tbl_catalog = QTableWidget(0, 8)
+        self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Signed", "Action"])
         self.tbl_catalog.setAlternatingRowColors(True)
         self.tbl_catalog.setShowGrid(True)
         self.tbl_catalog.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -213,6 +213,8 @@ class PluginsTab(QWidget):
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
         self.catalog_lay.addWidget(self.tbl_catalog)
 
         lay.addWidget(self.grp_catalog)
@@ -359,7 +361,7 @@ class PluginsTab(QWidget):
             return
         if hasattr(self, "btn_refresh_cat"):
             self.btn_refresh_cat.setEnabled(True)
-            self.btn_refresh_cat.setText("🔄 Refresh from GitHub")
+            self.btn_refresh_cat.setText("🔄 Refresh Catalog")
 
         entries = self.manager.list_core_catalog()
         self.tbl_catalog.setSortingEnabled(False)
@@ -369,6 +371,10 @@ class PluginsTab(QWidget):
             pid = entry["id"]
             name_item = QTableWidgetItem(f"{entry.get('icon', '🧩')} {entry.get('name', pid)}")
             name_item.setToolTip(str(entry.get("description", "")))
+            type_label = "Core" if bool(entry.get("core", True)) else "3rd Party"
+            type_item = QTableWidgetItem(type_label)
+            loc_label = str(entry.get("location") or entry.get("source") or "GitHub")
+            loc_item = QTableWidgetItem(loc_label)
             author_item = QTableWidgetItem(str(entry.get("author", "Streamer Calyx")))
             date_item = QTableWidgetItem(str(entry.get("date", "—")))
             ver_item = QTableWidgetItem(f"v{entry.get('version', '1.0.0')}")
@@ -376,16 +382,18 @@ class PluginsTab(QWidget):
             signed_item = QTableWidgetItem("✅ SHA-256" if is_signed else "⚠️ Unsigned")
 
             self.tbl_catalog.setItem(row, 0, name_item)
-            self.tbl_catalog.setItem(row, 1, author_item)
-            self.tbl_catalog.setItem(row, 2, date_item)
-            self.tbl_catalog.setItem(row, 3, ver_item)
-            self.tbl_catalog.setItem(row, 4, signed_item)
+            self.tbl_catalog.setItem(row, 1, type_item)
+            self.tbl_catalog.setItem(row, 2, loc_item)
+            self.tbl_catalog.setItem(row, 3, author_item)
+            self.tbl_catalog.setItem(row, 4, date_item)
+            self.tbl_catalog.setItem(row, 5, ver_item)
+            self.tbl_catalog.setItem(row, 6, signed_item)
 
             if entry.get("installed"):
                 lbl_inst = QLabel(" ✅ Installed ")
                 lbl_inst.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 lbl_inst.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px;")
-                self.tbl_catalog.setCellWidget(row, 5, lbl_inst)
+                self.tbl_catalog.setCellWidget(row, 7, lbl_inst)
             else:
                 btn_dl = QPushButton("☁️ Install")
                 btn_dl.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 3px 10px; border-radius: 4px;")
@@ -393,7 +401,7 @@ class PluginsTab(QWidget):
                     btn_dl.setEnabled(False)
                     btn_dl.setText("⏳ Downloading...")
                 btn_dl.clicked.connect(lambda _=False, item=entry, b=btn_dl: self._on_download_core(item, b))
-                self.tbl_catalog.setCellWidget(row, 5, btn_dl)
+                self.tbl_catalog.setCellWidget(row, 7, btn_dl)
 
             self.tbl_catalog.setRowHeight(row, 30)
 
