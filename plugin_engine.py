@@ -1062,11 +1062,14 @@ class PluginManager(QObject):
                     if isinstance(wlist, list):
                         for entry in wlist:
                             if isinstance(entry, dict) and entry.get("id"):
+                                if not bool(entry.get("certified", False)):
+                                    continue
                                 pid = entry["id"]
                                 if pid not in merged_by_id:
                                     merged_by_id[pid] = {
                                         **entry,
                                         "core": bool(entry.get("core", False)),
+                                        "certified": True,
                                         "location": str(entry.get("location") or entry.get("source") or "Calyx Website"),
                                     }
                 except Exception:

@@ -1318,6 +1318,74 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                     self.assertEqual(locs, {"GitHub", "Calyx Website"})
                 finally:
                     tab.deleteLater()
+
+            # Verify website catalog connector filters out uncertified plugins
+            import json as _json
+            from http.server import BaseHTTPRequestHandler, HTTPServer
+            import threading as _th
+
+            payload = {
+                "plugins": [
+                    {
+                        "id": "web.certified_plugin",
+                        "name": "Certified Web Plugin",
+                        "version": "1.0.0",
+                        "author": "VerifiedDev",
+                        "certified": True,
+                        "download_url": "https://streamercalyx.com/p1.calyxplugin",
+                    },
+                    {
+                        "id": "web.uncertified_plugin",
+                        "name": "Uncertified Web Plugin",
+                        "version": "1.0.0",
+                        "author": "RandomDev",
+                        "certified": False,
+                        "download_url": "https://streamercalyx.com/p2.calyxplugin",
+                    },
+                ]
+            }
+
+            class _Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    body = _json.dumps(payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, *args):
+                    pass
+
+            srv = HTTPServer(("127.0.0.1", 0), _Handler)
+            port = srv.server_address[1]
+            t = _th.Thread(target=srv.handle_request, daemon=True)
+            t.start()
+            try:
+                import urllib.request as _ur
+                orig_open = _ur.urlopen
+                with patch.dict(os.environ, {"CALYX_WEBSITE_CATALOG_URL": f"http://127.0.0.1:{port}/catalog.json"}):
+                    with patch("urllib.request.urlopen") as mock_open:
+
+                        def _fake_open(req, timeout=8):
+                            u = req.full_url if hasattr(req, "full_url") else str(req)
+                            if "127.0.0.1" in u:
+                                return orig_open(req, timeout=timeout)
+                            raise OSError("skip github in test")
+
+                        mock_open.side_effect = _fake_open
+                        pm.refresh_core_catalog_async()
+                        t.join(timeout=3)
+                        import time as _time
+                        for _ in range(30):
+                            ids = {e["id"] for e in pm.list_core_catalog()}
+                            if "web.certified_plugin" in ids:
+                                break
+                            _time.sleep(0.05)
+                        ids = {e["id"] for e in pm.list_core_catalog()}
+                        self.assertIn("web.certified_plugin", ids)
+                        self.assertNotIn("web.uncertified_plugin", ids)
+            finally:
+                srv.server_close()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
