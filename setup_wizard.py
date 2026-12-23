@@ -930,10 +930,48 @@ class SetupWizardDialog(QDialog):
         lan_row.addWidget(self.txt_wiz_slobs_token, 1)
         c_lay.addLayout(lan_row)
 
-        self.btn_test_slobs = QPushButton("🔌 Test Connection && Import Scenes")
+        exe_row = QHBoxLayout()
+        exe_row.addWidget(QLabel("Streaming Software (.exe):"))
+        cur_exe = str(getattr(self.overlay, "broadcast_app_exe", "") if self.overlay else "" or "").strip()
+        if not cur_exe and self.settings_win and hasattr(self.settings_win, "tab_launch"):
+            try:
+                cur_exe = self.settings_win.tab_launch._find_broadcast_app_executable()
+            except Exception:
+                cur_exe = ""
+        self.txt_wiz_broadcast_exe = QLineEdit(cur_exe)
+        self.txt_wiz_broadcast_exe.setPlaceholderText("Path to Streamlabs Desktop.exe or obs64.exe...")
+        exe_row.addWidget(self.txt_wiz_broadcast_exe, 1)
+        btn_exe_browse = QPushButton("📂 Browse...")
+        btn_exe_browse.clicked.connect(self._browse_wiz_broadcast_exe)
+        exe_row.addWidget(btn_exe_browse)
+        c_lay.addLayout(exe_row)
+
+        slobs_rep_row = QHBoxLayout()
+        slobs_rep_row.addWidget(QLabel("Clip / Replay Save Folder:"))
+        cur_vault = str(getattr(self.overlay, "clip_vault_dir", "") if self.overlay else "" or "").strip()
+        self.txt_wiz_slobs_replay_dir = QLineEdit(cur_vault)
+        self.txt_wiz_slobs_replay_dir.setPlaceholderText("OBS / SLOBS Replay / Clip Vault Folder...")
+        slobs_rep_row.addWidget(self.txt_wiz_slobs_replay_dir, 1)
+        btn_rep_browse = QPushButton("📂 Browse...")
+        btn_rep_browse.clicked.connect(lambda: self._browse_folder(self.txt_wiz_slobs_replay_dir))
+        slobs_rep_row.addWidget(btn_rep_browse)
+        c_lay.addLayout(slobs_rep_row)
+
+        btn_slobs_row = QHBoxLayout()
+        self.btn_open_broadcast_app = QPushButton("🚀 Open Streaming Software")
+        self.btn_open_broadcast_app.clicked.connect(self._open_wiz_broadcast_app)
+        btn_slobs_row.addWidget(self.btn_open_broadcast_app)
+
+        self.btn_test_slobs = QPushButton("🔌 Test Connection")
         self.btn_test_slobs.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
         self.btn_test_slobs.clicked.connect(self._test_slobs_conn)
-        c_lay.addWidget(self.btn_test_slobs)
+        btn_slobs_row.addWidget(self.btn_test_slobs)
+
+        self.btn_capture_slobs_profile = QPushButton("📸 Capture Scenes, Sources & Hotkeys")
+        self.btn_capture_slobs_profile.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        self.btn_capture_slobs_profile.clicked.connect(self._capture_wiz_slobs_profile)
+        btn_slobs_row.addWidget(self.btn_capture_slobs_profile)
+        c_lay.addLayout(btn_slobs_row)
 
         self.lbl_slobs_res = QLabel("Status: Not tested yet.")
         self.lbl_slobs_res.setWordWrap(True)
@@ -1357,6 +1395,66 @@ class SetupWizardDialog(QDialog):
             log_debug("ERROR", f"Wizard Twitch OAuth error: {e}")
             QMessageBox.warning(self, "Twitch Auth Error", f"Could not start Twitch login:\n{e}")
 
+    def _browse_wiz_broadcast_exe(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select OBS Studio or Streamlabs Desktop Executable",
+            self.txt_wiz_broadcast_exe.text().strip(),
+            "Executables (*.exe);;All Files (*)",
+        )
+        if p:
+            self.txt_wiz_broadcast_exe.setText(p)
+
+    def _open_wiz_broadcast_app(self):
+        exe = self.txt_wiz_broadcast_exe.text().strip()
+        if not exe or not os.path.exists(exe):
+            self.lbl_slobs_res.setText("🟡 Please browse to your OBS / Streamlabs .exe first.")
+            self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #eab308;")
+            return
+        try:
+            import subprocess
+            subprocess.Popen([exe], cwd=os.path.dirname(exe))
+            self.lbl_slobs_res.setText("🟡 Launching streaming software... wait a few seconds, then click Capture.")
+            self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #eab308;")
+        except Exception as e:
+            self.lbl_slobs_res.setText(f"🔴 Failed to launch: {e}")
+            self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #ef4444;")
+
+    def _capture_wiz_slobs_profile(self):
+        try:
+            from streamlabs_client import get_streamlabs_client
+            client = get_streamlabs_client()
+            if not client:
+                self.lbl_slobs_res.setText("🟡 Streamlabs/OBS client unavailable.")
+                return
+            mode = self.combo_wiz_slobs_mode.currentData() if hasattr(self, "combo_wiz_slobs_mode") else "local"
+            host = self.txt_wiz_slobs_host.text().strip() if hasattr(self, "txt_wiz_slobs_host") else "127.0.0.1"
+            port_txt = self.txt_wiz_slobs_port.text().strip() if hasattr(self, "txt_wiz_slobs_port") else "59650"
+            token = self.txt_wiz_slobs_token.text().strip() if hasattr(self, "txt_wiz_slobs_token") else ""
+            try:
+                port = int(port_txt)
+            except Exception:
+                port = 59650
+            client.configure_connection(mode=mode or "local", host=host or "127.0.0.1", port=port, token=token)
+            if not client.is_connected():
+                client.connect_client()
+            if not client.is_connected():
+                self.lbl_slobs_res.setText("🔴 Not connected. Click 'Open Streaming Software' first and wait until it finishes loading.")
+                self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #ef4444;")
+                return
+            ok, msg, _ = client.capture_and_save_profile()
+            if ok:
+                self.lbl_slobs_res.setText(f"🟢 {msg}")
+                self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #22c55e; font-weight: bold;")
+                if self.settings_win and hasattr(self.settings_win, "tab_launch") and hasattr(self.settings_win.tab_launch, "_refresh_launch_scene_dropdown"):
+                    self.settings_win.tab_launch._refresh_launch_scene_dropdown()
+            else:
+                self.lbl_slobs_res.setText(f"🔴 {msg}")
+                self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #ef4444;")
+        except Exception as e:
+            self.lbl_slobs_res.setText(f"🔴 Capture failed: {e}")
+            self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #ef4444;")
+
     def _test_slobs_conn(self):
         try:
             from streamlabs_client import get_streamlabs_client
@@ -1472,6 +1570,17 @@ class SetupWizardDialog(QDialog):
                             cv = getattr(self.settings_win.tab_autoclip, "clip_vault", None)
                             if cv:
                                 cv.set_replay_dir(rep_dir)
+
+                    # Save Broadcast App Exe & Clip Folder from SLOBS page if provided
+                    wiz_exe = self.txt_wiz_broadcast_exe.text().strip() if hasattr(self, "txt_wiz_broadcast_exe") else ""
+                    if wiz_exe:
+                        self.overlay.broadcast_app_exe = wiz_exe
+                        if self.settings_win and hasattr(self.settings_win, "tab_system") and hasattr(self.settings_win.tab_system, "txt_broadcast_exe"):
+                            self.settings_win.tab_system.txt_broadcast_exe.setText(wiz_exe)
+                    slobs_rep = self.txt_wiz_slobs_replay_dir.text().strip() if hasattr(self, "txt_wiz_slobs_replay_dir") else ""
+                    if slobs_rep and not rep_dir:
+                        if self.overlay and hasattr(self.overlay, "set_clip_vault_dir"):
+                            self.overlay.set_clip_vault_dir(slobs_rep, save=False)
 
                     # Co-Host Remote Director / Bouncer Gate
                     ds = dict(getattr(self.overlay, "director_settings", {}) or {})

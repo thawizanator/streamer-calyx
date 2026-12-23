@@ -670,6 +670,7 @@ class RedBorderOverlay(QMainWindow):
         self.primary_hotkey_enabled = False
         self.start_on_boot = False
         self.auto_launch_broadcast_app = False
+        self.broadcast_app_exe = ""
         self.clip_vault_dir = ""
         self.streamer_mode = False
         self.content_creator_mode = False
@@ -743,6 +744,7 @@ class RedBorderOverlay(QMainWindow):
                     self.primary_hotkey_enabled = d.get("primary_hotkey_enabled", False)
                     self.start_on_boot = d.get("start_on_boot", False)
                     self.auto_launch_broadcast_app = bool(d.get("auto_launch_broadcast_app", False))
+                    self.broadcast_app_exe = str(d.get("broadcast_app_exe", "") or "").strip()
                     self.clip_vault_dir = str(d.get("clip_vault_dir", "") or "").strip()
                     if not self.clip_vault_dir:
                         ac_cfg = d.get("auto_clip_settings") or {}
@@ -877,6 +879,7 @@ class RedBorderOverlay(QMainWindow):
             "primary_hotkey_enabled": self.primary_hotkey_enabled,
             "start_on_boot": self.start_on_boot,
             "auto_launch_broadcast_app": getattr(self, "auto_launch_broadcast_app", False),
+            "broadcast_app_exe": getattr(self, "broadcast_app_exe", ""),
             "clip_vault_dir": getattr(self, "clip_vault_dir", ""),
             "streamer_mode": self.streamer_mode,
             "content_creator_mode": getattr(self, "content_creator_mode", False),

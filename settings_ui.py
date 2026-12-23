@@ -1461,6 +1461,25 @@ class SystemTab(QWidget):
         self.btn_browse_clip_vault.clicked.connect(self.on_browse_clip_vault)
         vault_row.addWidget(self.btn_browse_clip_vault)
         lay_vault.addLayout(vault_row)
+
+        exe_row = QHBoxLayout()
+        exe_row.addWidget(QLabel("OBS / SLOBS Executable:"))
+        self.txt_broadcast_exe = QLineEdit(getattr(self.main_win.overlay, "broadcast_app_exe", "") or "")
+        self.txt_broadcast_exe.setPlaceholderText("Optional path to Streamlabs Desktop.exe or obs64.exe...")
+        self.txt_broadcast_exe.editingFinished.connect(self.on_broadcast_exe_changed)
+        exe_row.addWidget(self.txt_broadcast_exe, 1)
+        self.btn_browse_broadcast_exe = QPushButton("📂 Browse...")
+        self.btn_browse_broadcast_exe.clicked.connect(self.on_browse_broadcast_exe)
+        exe_row.addWidget(self.btn_browse_broadcast_exe)
+        lay_vault.addLayout(exe_row)
+
+        self.btn_capture_obs_profile = QPushButton("📸 Capture OBS / SLOBS Profile (Scenes, Sources & Hotkeys)")
+        self.btn_capture_obs_profile.setToolTip(
+            "Snapshots scenes, audio sources, scene items, and hotkeys from OBS/Streamlabs so Calyx can preload them when offline."
+        )
+        self.btn_capture_obs_profile.clicked.connect(self.on_capture_obs_profile)
+        lay_vault.addWidget(self.btn_capture_obs_profile)
+
         layout.addWidget(grp_vault)
 
         # Group 2: Appearance & Theme
@@ -1917,6 +1936,43 @@ class SystemTab(QWidget):
             self.main_win.overlay.clip_vault_dir = d
             if hasattr(self.main_win.overlay, "save_settings"):
                 self.main_win.overlay.save_settings()
+
+    def on_browse_broadcast_exe(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select OBS Studio or Streamlabs Desktop Executable",
+            self.txt_broadcast_exe.text().strip(),
+            "Executables (*.exe);;All Files (*)",
+        )
+        if p:
+            self.txt_broadcast_exe.setText(p)
+            self.on_broadcast_exe_changed()
+
+    def on_broadcast_exe_changed(self):
+        p = self.txt_broadcast_exe.text().strip()
+        if self.main_win.overlay:
+            self.main_win.overlay.broadcast_app_exe = p
+            if hasattr(self.main_win.overlay, "save_settings"):
+                self.main_win.overlay.save_settings()
+
+    def on_capture_obs_profile(self):
+        from streamlabs_client import get_streamlabs_client
+        sc = get_streamlabs_client()
+        if not sc or not sc.is_connected():
+            QMessageBox.warning(
+                self,
+                "OBS / Streamlabs Not Connected",
+                "Please open and connect OBS / Streamlabs Desktop first before capturing its profile.",
+            )
+            return
+        if hasattr(sc, "capture_and_save_profile"):
+            ok, msg, _ = sc.capture_and_save_profile()
+            if ok:
+                if hasattr(self.main_win, "tab_launch") and hasattr(self.main_win.tab_launch, "_refresh_launch_scene_dropdown"):
+                    self.main_win.tab_launch._refresh_launch_scene_dropdown()
+                QMessageBox.information(self, "Profile Captured", msg)
+            else:
+                QMessageBox.warning(self, "Capture Failed", msg)
 
     def on_debug_toggled(self, checked):
         if hasattr(self.main_win.overlay, "set_debug_mode"):

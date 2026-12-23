@@ -5,6 +5,7 @@ Supports:
 2. Remote LAN Mode: Network live communication via WebSocket (ws://<host>:59650/api/websocket) with token auth
 """
 
+import os
 import sys
 import json
 import time
@@ -63,8 +64,10 @@ class StreamlabsClient(QObject):
         self._scene_items_cache: List[Dict[str, Any]] = []
         self._item_visibility_cache: Dict[str, bool] = {}
         self._scene_items_by_scene: Dict[str, List[Dict[str, Any]]] = {}
+        self._hotkeys_cache: List[Dict[str, Any]] = []
         self._pipe_unavailable_logged = False
         self._ws_unavailable_logged = False
+        self.load_cached_profile()
 
         # Watchdog timer to auto-reconnect if connection drops
         self._watchdog_paused = False
@@ -204,8 +207,10 @@ class StreamlabsClient(QObject):
         log_debug("SLOBS", f"Disconnecting from Streamlabs Desktop ({self._mode} mode)...")
         self._running = False
         self._is_connected = False
+        self._hotkeys_cache: List[Dict[str, Any]] = []
         self._pipe_unavailable_logged = False
         self._ws_unavailable_logged = False
+        self.load_cached_profile()
         if self._mode == "webrtc_client":
             if getattr(self, "_webrtc_mgr", None):
                 self._webrtc_mgr.stop_session()
@@ -836,7 +841,9 @@ class StreamlabsClient(QObject):
     # =========================================================================
 
     def fetch_scenes(self) -> List[Dict[str, Any]]:
-        """Retrieves all scenes from Streamlabs Desktop."""
+        """Retrieves all scenes from Streamlabs Desktop (or cached profile when offline)."""
+        if not self.is_connected():
+            return list(self._scenes_cache)
         result = self._call_rpc("getScenes", "ScenesService")
         if isinstance(result, list):
             self._scenes_cache = [
@@ -846,10 +853,14 @@ class StreamlabsClient(QObject):
             log_debug("SLOBS", f"Fetched {len(self._scenes_cache)} scenes from Streamlabs.")
             self.scenes_updated.emit(self._scenes_cache)
             return self._scenes_cache
-        return []
+        return list(self._scenes_cache)
 
     def fetch_active_scene(self) -> Optional[Dict[str, str]]:
         """Retrieves current active scene."""
+        if not self.is_connected():
+            if self._active_scene_name or self._active_scene_id:
+                return {"id": self._active_scene_id or "", "name": self._active_scene_name or ""}
+            return None
         result = self._call_rpc("activeScene", "ScenesService")
         if isinstance(result, dict):
             self._active_scene_id = result.get("id", "")
@@ -859,14 +870,89 @@ class StreamlabsClient(QObject):
         return None
 
     def fetch_audio_sources(self) -> List[Dict[str, Any]]:
-        """Retrieves all audio mixer sources from Streamlabs Desktop."""
+        """Retrieves all audio mixer sources from Streamlabs Desktop (or cached profile when offline)."""
+        if not self.is_connected():
+            return list(self._audio_cache)
         result = self._call_rpc("getSources", "AudioService")
         if isinstance(result, list):
             self._audio_cache = result
             log_debug("SLOBS", f"Fetched {len(self._audio_cache)} audio sources from Streamlabs.")
             self.audio_sources_updated.emit(self._audio_cache)
             return self._audio_cache
-        return []
+        return list(self._audio_cache)
+
+    @staticmethod
+    def get_profile_cache_path() -> str:
+        app_dir = os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "StreamerCalyx")
+        if os.name != "nt":
+            app_dir = os.path.join(os.path.expanduser("~"), ".config", "StreamerCalyx")
+        return os.path.join(app_dir, "obs_slobs_cache.json")
+
+    def load_cached_profile(self, cache_path: Optional[str] = None) -> Dict[str, Any]:
+        """Loads cached OBS/SLOBS scenes, sources, and hotkeys for offline preloading."""
+        path = cache_path or self.get_profile_cache_path()
+        try:
+            if os.path.isfile(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    if isinstance(data.get("scenes"), list):
+                        self._scenes_cache = [dict(s) for s in data["scenes"] if isinstance(s, dict) and s.get("name")]
+                    act = data.get("active_scene")
+                    if isinstance(act, dict):
+                        self._active_scene_id = act.get("id", "") or self._active_scene_id
+                        self._active_scene_name = act.get("name", "") or self._active_scene_name
+                    if isinstance(data.get("audio_sources"), list):
+                        self._audio_cache = list(data["audio_sources"])
+                    if isinstance(data.get("scene_items"), list):
+                        self._scene_items_cache = list(data["scene_items"])
+                    if isinstance(data.get("scene_items_by_scene"), dict):
+                        self._scene_items_by_scene = dict(data["scene_items_by_scene"])
+                    if isinstance(data.get("hotkeys"), list):
+                        self._hotkeys_cache = list(data["hotkeys"])
+                    log_debug("SLOBS", f"Preloaded cached profile ({len(self._scenes_cache)} scenes, {len(self._audio_cache)} audio sources).")
+                    return data
+        except Exception as e:
+            log_debug("SLOBS", f"Could not load cached OBS/SLOBS profile: {e}")
+        return {}
+
+    def capture_and_save_profile(self, cache_path: Optional[str] = None) -> Tuple[bool, str, Dict[str, Any]]:
+        """Captures scenes, active scene, audio sources, scene items, and hotkeys from OBS/SLOBS and saves to cache."""
+        if not self.is_connected():
+            return False, "OBS / Streamlabs Desktop is not connected.", {}
+        scenes = self.fetch_scenes() or []
+        active_scene = self.fetch_active_scene() or {}
+        audio_sources = self.fetch_audio_sources() or []
+        scene_items = self.fetch_active_scene_items() or []
+        hotkeys: List[Dict[str, Any]] = []
+        try:
+            hk_res = self._call_rpc("getHotkeys", "HotkeysService")
+            if isinstance(hk_res, list):
+                hotkeys = hk_res
+        except Exception:
+            hotkeys = []
+        self._hotkeys_cache = hotkeys
+
+        import datetime as _dt
+        payload: Dict[str, Any] = {
+            "captured_at": _dt.datetime.now().isoformat(timespec="seconds"),
+            "scenes": scenes,
+            "active_scene": active_scene,
+            "audio_sources": audio_sources,
+            "scene_items": scene_items,
+            "scene_items_by_scene": dict(getattr(self, "_scene_items_by_scene", {}) or {}),
+            "hotkeys": hotkeys,
+        }
+        path = cache_path or self.get_profile_cache_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            msg = f"Captured {len(scenes)} scenes, {len(audio_sources)} audio sources, {len(scene_items)} items, {len(hotkeys)} hotkeys."
+            log_debug("SLOBS", msg)
+            return True, msg, payload
+        except Exception as e:
+            return False, f"Failed to save profile cache: {e}", payload
 
     # =========================================================================
     # CONTROL COMMANDS

@@ -1461,6 +1461,76 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         finally:
             t_tab.deleteLater()
 
+    def test_obs_slobs_profile_capture_and_offline_preload(self):
+        import tempfile
+        import shutil
+        from streamlabs_client import StreamlabsClient
+        from stream_launch_tab import StreamLaunchTab
+        from setup_wizard import SetupWizardDialog
+
+        tmp = tempfile.mkdtemp(prefix="calyx_obs_cache_")
+        try:
+            cache_file = os.path.join(tmp, "obs_slobs_cache.json")
+            cli = StreamlabsClient()
+            cli._watchdog.stop()
+
+            # 1. Capture live profile to cache_file
+            with patch.object(cli, "is_connected", return_value=True), \
+                 patch.object(cli, "_call_rpc") as mock_rpc:
+                def _fake_rpc(method, service="ScenesService", *args):
+                    if service == "ScenesService" and method == "getScenes":
+                        return [{"id": "s1", "name": "Intro"}, {"id": "s2", "name": "Gaming"}]
+                    if service == "ScenesService" and method == "activeScene":
+                        return {"id": "s1", "name": "Intro", "nodes": []}
+                    if service == "AudioService" and method == "getSources":
+                        return [{"id": "mic1", "name": "Mic/Aux", "muted": False}]
+                    if service == "HotkeysService" and method == "getHotkeys":
+                        return [{"action": "START_STREAM", "key": "F9"}]
+                    return None
+                mock_rpc.side_effect = _fake_rpc
+                ok, msg, payload = cli.capture_and_save_profile(cache_file)
+                self.assertTrue(ok)
+                self.assertTrue(os.path.isfile(cache_file))
+                self.assertEqual(len(payload["scenes"]), 2)
+
+            # 2. Fresh offline client preloads from cache_file
+            cli2 = StreamlabsClient()
+            cli2._watchdog.stop()
+            cli2._scenes_cache = []
+            cli2._audio_cache = []
+            cli2.load_cached_profile(cache_file)
+            with patch.object(cli2, "is_connected", return_value=False):
+                scenes = cli2.fetch_scenes()
+                audio = cli2.fetch_audio_sources()
+                self.assertEqual([s["name"] for s in scenes], ["Intro", "Gaming"])
+                self.assertEqual([a["name"] for a in audio], ["Mic/Aux"])
+
+            # 3. Custom broadcast_app_exe prioritized in Launchpad & saved by SetupWizard
+            fake_exe = os.path.join(tmp, "obs64.exe")
+            with open(fake_exe, "wb") as f:
+                f.write(b"MZ")
+
+            ov = _DummyOverlay()
+            ov.broadcast_app_exe = fake_exe
+            sw = _DummySettingsWin(ov)
+            with patch("stream_launch_tab.get_streamlabs_client", return_value=cli2):
+                ltab = StreamLaunchTab(sw)
+                try:
+                    self.assertEqual(ltab._find_broadcast_app_executable(), fake_exe)
+                finally:
+                    ltab.deleteLater()
+
+            wiz = SetupWizardDialog(sw)
+            try:
+                self.assertTrue(hasattr(wiz, "txt_wiz_broadcast_exe"))
+                self.assertTrue(hasattr(wiz, "txt_wiz_slobs_replay_dir"))
+                self.assertTrue(hasattr(wiz, "btn_open_broadcast_app"))
+                self.assertTrue(hasattr(wiz, "btn_capture_slobs_profile"))
+            finally:
+                wiz.deleteLater()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

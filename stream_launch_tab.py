@@ -569,6 +569,13 @@ class StreamLaunchTab(QWidget):
         btn_refresh.clicked.connect(self.refresh_telemetry)
         lay_auto.addWidget(btn_refresh)
 
+        self.btn_capture_profile = QPushButton("📸 Capture OBS / SLOBS Profile (Scenes, Sources & Hotkeys)")
+        self.btn_capture_profile.setToolTip(
+            "Snapshots scenes, audio sources, scene items, and hotkeys from OBS/Streamlabs so Calyx can preload them when offline."
+        )
+        self.btn_capture_profile.clicked.connect(self._on_capture_obs_profile)
+        lay_auto.addWidget(self.btn_capture_profile)
+
         layout.addWidget(card_auto)
 
         # ------------------ CARD 3: STREAMER PRE-FLIGHT CHECKLIST ------------------
@@ -624,6 +631,7 @@ class StreamLaunchTab(QWidget):
 
         # Populate saved or default checklist
         self._populate_checklist()
+        self._refresh_launch_scene_dropdown()
         self.refresh_telemetry()
 
         # Connect periodic auto-refresh timer (every 4 seconds)
@@ -775,6 +783,7 @@ class StreamLaunchTab(QWidget):
             if hasattr(self.overlay, "save_settings"):
                 self.overlay.save_settings()
         log_debug("LAUNCHPAD", f"Launch options updated: start_chrono={c_val}, start_trivia={t_val}, discord={d_val}")
+        self._refresh_launch_scene_dropdown()
         self.refresh_telemetry()
 
     def _on_launch_scene_changed(self):
@@ -788,7 +797,7 @@ class StreamLaunchTab(QWidget):
         log_debug("LAUNCHPAD", f"Required pre-launch scene set to: '{sel or 'Any'}'")
 
     def _refresh_launch_scene_dropdown(self):
-        if not hasattr(self, "combo_launch_scene") or not self.slobs_client or not self.slobs_client.is_connected():
+        if not hasattr(self, "combo_launch_scene") or not self.slobs_client:
             return
         try:
             scenes = self.slobs_client.fetch_scenes() or []
@@ -888,8 +897,29 @@ class StreamLaunchTab(QWidget):
                 self.overlay.save_settings()
 
 
+    def _on_capture_obs_profile(self):
+        if not self.slobs_client or not self.slobs_client.is_connected():
+            QMessageBox.warning(
+                self,
+                "OBS / Streamlabs Not Connected",
+                "Please open and connect OBS / Streamlabs Desktop first before capturing its profile.",
+            )
+            return
+        if hasattr(self.slobs_client, "capture_and_save_profile"):
+            ok, msg, _ = self.slobs_client.capture_and_save_profile()
+            self._refresh_launch_scene_dropdown()
+            if ok:
+                if hasattr(self.overlay, "show_hud_toast"):
+                    self.overlay.show_hud_toast(f"📸 {msg}", True)
+                QMessageBox.information(self, "Profile Captured", msg)
+            else:
+                QMessageBox.warning(self, "Capture Failed", msg)
+
     def _find_broadcast_app_executable(self) -> str:
         """Locates Streamlabs Desktop or OBS Studio executable on disk."""
+        custom = str(getattr(self.overlay, "broadcast_app_exe", "") if self.overlay else "" or "").strip()
+        if custom and os.path.exists(custom):
+            return custom
         candidates = []
         if sys.platform == "win32":
             pf = os.environ.get("ProgramFiles", r"C:\Program Files")
