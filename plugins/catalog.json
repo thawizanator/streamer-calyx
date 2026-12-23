@@ -110,12 +110,12 @@
   {
     "id": "calyx.vtuber_studio",
     "name": "VTuber Avatar Studio",
-    "version": "1.0.4",
+    "version": "1.0.6",
     "author": "ThaWizanator",
-    "date": "2026-12-21",
+    "date": "2026-12-23",
     "signed": true,
     "core": false,
-    "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time vowel lip-sync, procedural eye blinks & idle motion, OBS Browser Source transparency, and per-feature ON/OFF controls.",
+    "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time lip-sync, eye focus spots, procedural blinks & idle motion, Launch Pad auto-enable/deorbit disable, persistent settings, and OBS Browser Source transparency.",
     "category": "PLUGINS",
     "icon": "🎭",
     "permissions": [
