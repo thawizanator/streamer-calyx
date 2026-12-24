@@ -932,8 +932,9 @@ class AutoClipTab(QWidget):
             self._refresh_session_logs_list()
 
     def _collect_session_log_files(self) -> list[tuple[str, str, float, int]]:
-        from platform_utils import get_app_data_dir
-        app_dir = getattr(self.engine, "app_dir", "") or get_app_data_dir("StreamerCalyx", migrate_legacy=False)
+        app_dir = getattr(self.engine, "app_dir", "") or os.path.join(
+            os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx"
+        )
         filt = self.combo_log_filter.currentText() if hasattr(self, "combo_log_filter") else "All Session Logs"
         candidates: list[tuple[str, str]] = []
         if filt in ("All Session Logs", "Auto-Clip Logs"):
@@ -1020,18 +1021,18 @@ class AutoClipTab(QWidget):
         if not path or not os.path.isfile(path):
             return
         try:
-            from platform_utils import open_path_in_os
-            open_path_in_os(path)
+            os.startfile(path)
         except Exception as e:
             QMessageBox.warning(self, "Open Raw File", f"Could not open file: {e}")
 
     def _open_logs_folder(self):
-        from platform_utils import get_app_data_dir, open_path_in_os
-        app_dir = getattr(self.engine, "app_dir", "") or get_app_data_dir("StreamerCalyx", migrate_legacy=False)
+        app_dir = getattr(self.engine, "app_dir", "") or os.path.join(
+            os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx"
+        )
         clip_dir = os.path.join(app_dir, "clip_logs")
         os.makedirs(clip_dir, exist_ok=True)
         try:
-            open_path_in_os(clip_dir)
+            os.startfile(clip_dir)
         except Exception as e:
             QMessageBox.warning(self, "Open Folder", f"Could not open folder: {e}")
 

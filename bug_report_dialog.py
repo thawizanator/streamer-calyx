@@ -380,11 +380,16 @@ class BugReportDialog(QDialog):
         )
 
     def _reveal_file_in_explorer(self, filepath: str):
-        """Opens the OS file manager with the target file highlighted."""
+        """Opens Windows Explorer with the target file highlighted."""
         if not filepath or not os.path.exists(filepath):
             return
-        from platform_utils import reveal_file_in_file_manager
-        reveal_file_in_file_manager(filepath)
+        try:
+            subprocess.Popen(f'explorer /select,"{os.path.normpath(filepath)}"')
+        except Exception:
+            try:
+                os.startfile(os.path.dirname(filepath))
+            except Exception:
+                pass
 
     def _submit_to_github(self):
         title = self.edit_title.text().strip()

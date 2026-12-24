@@ -310,6 +310,7 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             self.assertEqual(win.stacked_pages.currentIndex(), 3)
             self.assertTrue(win.btn_nav_director.isHidden())
             self.assertFalse(win.btn_nav_twitch.isHidden())
+            self.assertIn("Platform Macros", win.btn_nav_twitch.text())
             self.assertEqual(win.tab_twitch.lbl_broadcaster_channel.text(), "🎯 Target Streamer's Channel:")
 
             # Tokens & passkey preserved across switches
@@ -1136,6 +1137,399 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
 
         sa.close()
         sa.deleteLater()
+
+    def test_ifttt_scene_dropdown_and_deorbit_replay_stop_and_close_slobs(self):
+        from stream_launch_tab import IFTTTRulesDialog, StreamLaunchTab
+        from deorbit_engine import IFTTTRuleEngine, DeOrbitSequenceEngine
+
+        sl = MagicMock()
+        sl.is_connected.return_value = True
+        sl.fetch_scenes.return_value = [{"name": "In-Game"}, {"name": "Stream Ending"}]
+        sl._call_rpc.return_value = {"replayBufferStatus": "running"}
+
+        ifttt = IFTTTRuleEngine(overlay=None, slobs_client=sl)
+        dlg = IFTTTRulesDialog(ifttt)
+        try:
+            idx_act = dlg.combo_action.findData("switch_scene")
+            dlg.combo_action.setCurrentIndex(idx_act)
+            self.assertTrue(dlg.combo_action_scene.isVisibleTo(dlg) or not dlg.combo_action_scene.isHidden())
+            self.assertEqual(dlg.combo_action_scene.count(), 2)
+            dlg.combo_action_scene.setCurrentIndex(1)
+            dlg._add_rule()
+            rules = dlg.get_rules()
+            self.assertEqual(len(rules), 1)
+            self.assertEqual(rules[0]["action_param"], "Stream Ending")
+        finally:
+            dlg.deleteLater()
+
+        ov = _DummyOverlay()
+        ov.cycler_engine = None
+        ov.deorbit_engine = DeOrbitSequenceEngine(overlay=ov, slobs_client=sl, ifttt_engine=ifttt)
+        ov.deorbit_engine.close_slobs_on_finish = True
+        sw = _DummySettingsWin(ov)
+        tab = StreamLaunchTab(sw)
+        try:
+            self.assertTrue(tab.chk_deorbit_close_slobs.isChecked())
+            ov.deorbit_engine.start_deorbit()
+            sl.stop_replay_buffer_if_active.assert_called_once()
+            ov.deorbit_engine._timer.stop()
+
+            with patch("deorbit_engine.QTimer.singleShot") as mock_single:
+                ov.deorbit_engine._complete_deorbit()
+                mock_single.assert_called_once_with(1500, sl.shutdown_broadcast_app)
+        finally:
+            tab.deleteLater()
+
+    def test_plugin_launchpad_checkbox_and_launch_abort(self):
+        import tempfile
+        import shutil
+        from PyQt6.QtWidgets import QMessageBox
+        from plugin_engine import PluginManager, CalyxAPI
+        from stream_launch_tab import StreamLaunchTab
+
+        tmp = tempfile.mkdtemp(prefix="calyx_pm_launch_")
+        try:
+            ov = _DummyOverlay()
+            ov.chronos_engine = MagicMock()
+            ov.cycler_engine = MagicMock()
+            ov.soundboard_engine = None
+            ov.launch_plugin_actions = {}
+
+            pm = PluginManager(overlay=ov, plugins_dir=tmp)
+            ov.plugin_manager = pm
+            pm._registry["calyx.vtuber_studio"] = {
+                "manifest": {"id": "calyx.vtuber_studio", "name": "VTuber Studio", "permissions": []},
+                "builtin": False,
+                "path": "",
+                "enabled": True,
+                "instance": None,
+                "api": None,
+                "widget": None,
+            }
+            api = CalyxAPI("calyx.vtuber_studio", pm._registry["calyx.vtuber_studio"]["manifest"], ov, pm, os.path.join(tmp, "data"))
+
+            sl = MagicMock()
+            sl.is_connected.return_value = True
+            sl.get_streaming_status.return_value = "offline"
+            sl.fetch_scenes.return_value = []
+
+            with patch("stream_launch_tab.get_streamlabs_client", return_value=sl):
+                sw = _DummySettingsWin(ov)
+                tab = StreamLaunchTab(sw)
+                try:
+                    called = []
+                    api.register_launch_action(
+                        "activate_vtuber",
+                        "🎭 Activate VTuber Studio",
+                        lambda: called.append(True),
+                        tooltip="Start VTuber on launch",
+                        default_enabled=True,
+                    )
+                    key = "calyx.vtuber_studio:activate_vtuber"
+                    self.assertIn(key, tab._plugin_launch_checks)
+                    self.assertTrue(tab._plugin_launch_checks[key].isChecked())
+
+                    # 1. Checked plugin launch action runs on Go for Launch
+                    tab._execute_launch_sequence()
+                    self.assertEqual(called, [True])
+                    self.assertTrue(tab._is_live)
+                    tab.reset_to_standby(stop_timers=True)
+
+                    # 2. Plugin returning (False, reason) aborts launch before toggleStreaming
+                    sl._call_rpc.reset_mock()
+                    api.register_launch_action(
+                        "activate_vtuber",
+                        "🎭 Activate VTuber Studio",
+                        lambda: (False, "VRM model missing"),
+                    )
+                    with patch.object(QMessageBox, "warning") as mock_warn:
+                        tab._execute_launch_sequence()
+                        mock_warn.assert_called_once()
+                    self.assertFalse(tab._is_live)
+                    sl._call_rpc.assert_not_called()
+
+                    # 3. Calyx core toggleStreaming error aborts launch
+                    api.register_launch_action(
+                        "activate_vtuber",
+                        "🎭 Activate VTuber Studio",
+                        lambda: True,
+                    )
+                    sl._call_rpc.side_effect = RuntimeError("SLOBS pipe error")
+                    with patch.object(QMessageBox, "warning") as mock_warn2:
+                        tab._execute_launch_sequence()
+                        mock_warn2.assert_called_once()
+                    self.assertFalse(tab._is_live)
+                    ov.chronos_engine.stop.assert_called()
+
+                    # 4. Unloading plugin removes its Launchpad checkbox
+                    pm.unload_plugin("calyx.vtuber_studio")
+                    self.assertNotIn(key, tab._plugin_launch_checks)
+                finally:
+                    tab.deleteLater()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_official_plugins_table_type_and_location_columns(self):
+        import tempfile
+        import shutil
+        from plugin_engine import PluginManager
+        from plugins_tab import PluginsTab
+
+        tmp = tempfile.mkdtemp(prefix="calyx_ptab_")
+        try:
+            ov = _DummyOverlay()
+            pm = PluginManager(overlay=ov, plugins_dir=tmp)
+            pm._remote_catalog = [
+                {
+                    "id": "calyx.ending_credits",
+                    "name": "Ending Credits",
+                    "version": "1.0.0",
+                    "author": "Streamer Calyx",
+                    "date": "2026-11-24",
+                    "signed": True,
+                    "core": True,
+                    "location": "GitHub",
+                    "download_url": "https://example.com/ec.calyxplugin",
+                },
+                {
+                    "id": "community.cool_addon",
+                    "name": "Cool Addon",
+                    "version": "2.1.0",
+                    "author": "CreatorDev",
+                    "date": "2026-12-22",
+                    "signed": True,
+                    "core": False,
+                    "location": "Calyx Website",
+                    "download_url": "https://calyx.twd-development.com/plugins/cool.calyxplugin",
+                },
+            ]
+            with patch.object(pm, "refresh_core_catalog_async"):
+                sw = _DummySettingsWin(ov)
+                tab = PluginsTab(sw, pm)
+                try:
+                    self.assertEqual(tab.grp_catalog.title(), "☁️ Official Plugins")
+                    self.assertEqual(tab.tbl_catalog.columnCount(), 8)
+                    headers = [tab.tbl_catalog.horizontalHeaderItem(i).text() for i in range(8)]
+                    self.assertEqual(headers, ["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Cert", "Action"])
+                    self.assertGreaterEqual(tab.tbl_catalog.columnWidth(0), 180)
+                    tab.refresh_catalog()
+                    self.assertEqual(tab.tbl_catalog.rowCount(), 2)
+                    types = {tab.tbl_catalog.item(r, 1).text() for r in range(2)}
+                    locs = {tab.tbl_catalog.item(r, 2).text() for r in range(2)}
+                    self.assertEqual(types, {"Core", "3rd Party"})
+                    self.assertEqual(locs, {"GitHub", "Calyx Website"})
+                finally:
+                    tab.deleteLater()
+
+            # Verify website catalog connector filters out uncertified plugins
+            import json as _json
+            from http.server import BaseHTTPRequestHandler, HTTPServer
+            import threading as _th
+
+            payload = {
+                "plugins": [
+                    {
+                        "id": "web.certified_plugin",
+                        "name": "Certified Web Plugin",
+                        "version": "1.0.0",
+                        "author": "VerifiedDev",
+                        "certified": True,
+                        "download_url": "https://calyx.twd-development.com/p1.calyxplugin",
+                    },
+                    {
+                        "id": "web.uncertified_plugin",
+                        "name": "Uncertified Web Plugin",
+                        "version": "1.0.0",
+                        "author": "RandomDev",
+                        "certified": False,
+                        "download_url": "https://calyx.twd-development.com/p2.calyxplugin",
+                    },
+                ]
+            }
+
+            class _Handler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    body = _json.dumps(payload).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, *args):
+                    pass
+
+            srv = HTTPServer(("127.0.0.1", 0), _Handler)
+            port = srv.server_address[1]
+            t = _th.Thread(target=srv.handle_request, daemon=True)
+            t.start()
+            try:
+                import urllib.request as _ur
+                orig_open = _ur.urlopen
+                with patch.dict(os.environ, {"CALYX_WEBSITE_CATALOG_URL": f"http://127.0.0.1:{port}/catalog.json"}):
+                    with patch("urllib.request.urlopen") as mock_open:
+
+                        def _fake_open(req, timeout=8):
+                            u = req.full_url if hasattr(req, "full_url") else str(req)
+                            if "127.0.0.1" in u:
+                                return orig_open(req, timeout=timeout)
+                            raise OSError("skip github in test")
+
+                        mock_open.side_effect = _fake_open
+                        pm.refresh_core_catalog_async()
+                        t.join(timeout=3)
+                        import time as _time
+                        for _ in range(30):
+                            ids = {e["id"] for e in pm.list_core_catalog()}
+                            if "web.certified_plugin" in ids:
+                                break
+                            _time.sleep(0.05)
+                        ids = {e["id"] for e in pm.list_core_catalog()}
+                        self.assertIn("web.certified_plugin", ids)
+                        self.assertNotIn("web.uncertified_plugin", ids)
+            finally:
+                srv.server_close()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_theme_manager_caches_applied_theme_for_fast_tray_reopen(self):
+        from PyQt6.QtWidgets import QWidget
+        import theme_manager
+
+        win = QWidget()
+        try:
+            eff1 = theme_manager.apply_theme_to_window(win, "dark", force=True)
+            self.assertEqual(eff1, "dark")
+            self.assertEqual(getattr(win, "_calyx_applied_theme", None), "dark")
+
+            with patch.object(win, "setStyleSheet") as mock_ss:
+                eff2 = theme_manager.apply_theme_to_window(win, "dark")
+                self.assertEqual(eff2, "dark")
+                mock_ss.assert_not_called()
+
+                eff3 = theme_manager.apply_theme_to_window(win, "light")
+                self.assertEqual(eff3, "light")
+                mock_ss.assert_called_once()
+                self.assertEqual(getattr(win, "_calyx_applied_theme", None), "light")
+        finally:
+            win.deleteLater()
+
+    def test_launchpad_required_scene_and_platform_macros_ui(self):
+        from PyQt6.QtWidgets import QMessageBox
+        from stream_launch_tab import StreamLaunchTab
+        from settings_ui import SettingsWindow
+
+        ov = _DummyOverlay()
+        ov.chronos_engine = MagicMock()
+        ov.cycler_engine = MagicMock()
+        ov.soundboard_engine = None
+        ov.launch_required_scene = "Stream Starting"
+
+        sl = MagicMock()
+        sl.is_connected.return_value = True
+        sl.get_streaming_status.return_value = "offline"
+        sl.fetch_scenes.return_value = [{"name": "In-Game"}, {"name": "Stream Starting"}]
+        sl.fetch_active_scene.return_value = {"id": "sc_game", "name": "In-Game"}
+
+        with patch("stream_launch_tab.get_streamlabs_client", return_value=sl):
+            sw = _DummySettingsWin(ov)
+            tab = StreamLaunchTab(sw)
+            try:
+                tab.refresh_telemetry()
+                self.assertEqual(tab.combo_launch_scene.currentData(), "Stream Starting")
+
+                # 1. Wrong scene + user says No -> aborts before toggleStreaming
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.No):
+                    tab._execute_launch_sequence()
+                self.assertFalse(tab._is_live)
+                sl._call_rpc.assert_not_called()
+
+                # 2. Wrong scene + user says Yes -> switches scene and launches
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    tab._execute_launch_sequence()
+                sl.make_scene_active.assert_called_with("Stream Starting")
+                self.assertTrue(tab._is_live)
+                tab.reset_to_standby(stop_timers=True)
+            finally:
+                tab.deleteLater()
+
+        # Verify Platform Macros Kick/YouTube future-idea containers
+        from settings_ui import TwitchTab
+        t_tab = TwitchTab(_DummySettingsWin(ov))
+        try:
+            self.assertTrue(hasattr(t_tab, "grp_kick_future"))
+            self.assertTrue(hasattr(t_tab, "grp_youtube_future"))
+        finally:
+            t_tab.deleteLater()
+
+    def test_obs_slobs_profile_capture_and_offline_preload(self):
+        import tempfile
+        import shutil
+        from streamlabs_client import StreamlabsClient
+        from stream_launch_tab import StreamLaunchTab
+        from setup_wizard import SetupWizardDialog
+
+        tmp = tempfile.mkdtemp(prefix="calyx_obs_cache_")
+        try:
+            cache_file = os.path.join(tmp, "obs_slobs_cache.json")
+            cli = StreamlabsClient()
+            cli._watchdog.stop()
+
+            # 1. Capture live profile to cache_file
+            with patch.object(cli, "is_connected", return_value=True), \
+                 patch.object(cli, "_call_rpc") as mock_rpc:
+                def _fake_rpc(method, service="ScenesService", *args):
+                    if service == "ScenesService" and method == "getScenes":
+                        return [{"id": "s1", "name": "Intro"}, {"id": "s2", "name": "Gaming"}]
+                    if service == "ScenesService" and method == "activeScene":
+                        return {"id": "s1", "name": "Intro", "nodes": []}
+                    if service == "AudioService" and method == "getSources":
+                        return [{"id": "mic1", "name": "Mic/Aux", "muted": False}]
+                    if service == "HotkeysService" and method == "getHotkeys":
+                        return [{"action": "START_STREAM", "key": "F9"}]
+                    return None
+                mock_rpc.side_effect = _fake_rpc
+                ok, msg, payload = cli.capture_and_save_profile(cache_file)
+                self.assertTrue(ok)
+                self.assertTrue(os.path.isfile(cache_file))
+                self.assertEqual(len(payload["scenes"]), 2)
+
+            # 2. Fresh offline client preloads from cache_file
+            cli2 = StreamlabsClient()
+            cli2._watchdog.stop()
+            cli2._scenes_cache = []
+            cli2._audio_cache = []
+            cli2.load_cached_profile(cache_file)
+            with patch.object(cli2, "is_connected", return_value=False):
+                scenes = cli2.fetch_scenes()
+                audio = cli2.fetch_audio_sources()
+                self.assertEqual([s["name"] for s in scenes], ["Intro", "Gaming"])
+                self.assertEqual([a["name"] for a in audio], ["Mic/Aux"])
+
+            # 3. Custom broadcast_app_exe prioritized in Launchpad & saved by SetupWizard
+            fake_exe = os.path.join(tmp, "obs64.exe")
+            with open(fake_exe, "wb") as f:
+                f.write(b"MZ")
+
+            ov = _DummyOverlay()
+            ov.broadcast_app_exe = fake_exe
+            sw = _DummySettingsWin(ov)
+            with patch("stream_launch_tab.get_streamlabs_client", return_value=cli2):
+                ltab = StreamLaunchTab(sw)
+                try:
+                    self.assertEqual(ltab._find_broadcast_app_executable(), fake_exe)
+                finally:
+                    ltab.deleteLater()
+
+            wiz = SetupWizardDialog(sw)
+            try:
+                self.assertTrue(hasattr(wiz, "txt_wiz_broadcast_exe"))
+                self.assertTrue(hasattr(wiz, "txt_wiz_slobs_replay_dir"))
+                self.assertTrue(hasattr(wiz, "btn_open_broadcast_app"))
+                self.assertTrue(hasattr(wiz, "btn_capture_slobs_profile"))
+            finally:
+                wiz.deleteLater()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

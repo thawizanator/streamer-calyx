@@ -21,10 +21,10 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QWidget
 
 from debug_logger import log_debug
-from platform_utils import get_app_data_dir
 
 PLUGINS_ROOT_DIR = os.path.join(
-    get_app_data_dir("StreamerCalyx", migrate_legacy=False),
+    os.environ.get("APPDATA", os.path.expanduser("~")),
+    "StreamerCalyx",
     "plugins",
 )
 PLUGIN_STATE_FILE = os.path.join(PLUGINS_ROOT_DIR, "plugin_state.json")
@@ -75,6 +75,7 @@ PERMISSION_DESCRIPTIONS: Dict[str, str] = {
 }
 
 CORE_PLUGIN_BASE_URL = "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins"
+WEBSITE_PLUGIN_CATALOG_URL = "https://calyx.twd-development.com/api/plugins/catalog.json"
 
 CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
@@ -156,17 +157,18 @@ CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
         "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.multichat.calyxplugin",
     },
     {
-        "id": "calyx.higher_lower",
-        "name": "Higher or Lower Card Game",
-        "version": "1.1.0",
+        "id": "calyx.vtuber_studio",
+        "name": "VTuber Avatar Studio",
+        "version": "1.0.6",
         "author": "ThaWizanator",
-        "date": "2026-12-06",
+        "date": "2026-12-23",
         "signed": True,
-        "description": "Interactive viewer vs viewer (or viewer vs BOT) Higher or Lower card battle overlay for OBS/SLOBS with StreamElements & Streamlabs loyalty points wagering.",
+        "core": False,
+        "description": "Lightweight 3D .vrm VTuber avatar renderer with real-time vowel lip-sync, procedural eye blinks & idle motion, OBS Browser Source transparency, and per-feature ON/OFF controls.",
         "category": "PLUGINS",
-        "icon": "🃏",
-        "permissions": ["chat_read", "chat_send", "broadcast_events", "config_storage", "overlay_toast", "loyalty_read", "loyalty_write"],
-        "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.higher_lower.calyxplugin",
+        "icon": "🎭",
+        "permissions": ["overlay_toast", "config_storage", "network", "hotkeys", "broadcast_events", "chat_read", "channel_points", "bits"],
+        "download_url": f"{CORE_PLUGIN_BASE_URL}/calyx.vtuber_studio.calyxplugin",
     },
 ]
 
@@ -419,6 +421,33 @@ class CalyxAPI:
     def list_services(self) -> List[Dict[str, Any]]:
         return self._manager.list_services()
 
+    def register_launch_action(
+        self,
+        action_id: str,
+        label: str,
+        callback: Callable[[], Any],
+        tooltip: str = "",
+        default_enabled: bool = True,
+        deorbit_callback: Optional[Callable[[], Any]] = None,
+    ) -> bool:
+        """Registers a checkbox action on the Stream Launchpad that runs on Launch and optional Deorbit."""
+        return self._manager.register_launch_action(
+            self.plugin_id,
+            action_id=action_id,
+            label=label,
+            callback=callback,
+            tooltip=tooltip,
+            default_enabled=default_enabled,
+            deorbit_callback=deorbit_callback,
+        )
+
+    def unregister_launch_action(self, action_id: Optional[str] = None) -> None:
+        self._manager.unregister_launch_action(self.plugin_id, action_id)
+
+    def abort_launch(self, reason: str = "Plugin requested launch abort") -> None:
+        """Aborts an in-progress Stream Launchpad launch with a user-visible reason."""
+        self._manager.abort_launch(self.plugin_id, reason)
+
     def list_installed_plugins(self) -> List[Dict[str, Any]]:
         return [
             {
@@ -639,6 +668,8 @@ class PluginManager(QObject):
     catalog_updated = pyqtSignal()
     plugin_error = pyqtSignal(str, str)  # (plugin_id, error_msg)
     services_changed = pyqtSignal()
+    launch_actions_changed = pyqtSignal()
+    launch_abort_requested = pyqtSignal(str, str)  # (source_id, reason)
 
     def __init__(self, overlay: Any = None, plugins_dir: str = PLUGINS_ROOT_DIR, parent=None):
         super().__init__(parent)
@@ -654,6 +685,8 @@ class PluginManager(QObject):
         self._hotkey_hooks: Dict[str, List[Any]] = {}
         self._role_suspended_plugins: set[str] = set()
         self._services: Dict[str, Dict[str, Any]] = {}
+        self._launch_actions: List[Dict[str, Any]] = []
+        self._launch_abort_reason: Optional[str] = None
         self._errors: Dict[str, str] = {}
         self._settings_window: Any = None
         self._remote_catalog: List[Dict[str, Any]] = [dict(e) for e in CORE_PLUGIN_CATALOG]
@@ -813,8 +846,9 @@ class PluginManager(QObject):
         info = self._registry.get(plugin_id)
         if not info:
             return
-        # Remove event subscriptions, command handlers, services & hotkeys
+        # Remove event subscriptions, command handlers, services, launchpad actions & hotkeys
         self.unregister_service(plugin_id)
+        self.unregister_launch_action(plugin_id)
         for ev, subs in list(self._event_listeners.items()):
             self._event_listeners[ev] = [(pid, cb) for pid, cb in subs if pid != plugin_id]
         for cmd, subs in list(self._command_listeners.items()):
@@ -922,11 +956,25 @@ class PluginManager(QObject):
         dest_dir = os.path.join(self.plugins_dir, pid)
         if pid in self._registry and not self._registry[pid]["builtin"]:
             self.unload_plugin(pid)
+        saved_config_bytes: Optional[bytes] = None
+        existing_cfg = os.path.join(dest_dir, "config.json")
+        if os.path.isfile(existing_cfg):
+            try:
+                with open(existing_cfg, "rb") as f:
+                    saved_config_bytes = f.read()
+            except OSError:
+                saved_config_bytes = None
         if os.path.exists(dest_dir):
             shutil.rmtree(dest_dir, ignore_errors=True)
         os.makedirs(dest_dir, exist_ok=True)
         with zipfile.ZipFile(archive_path, "r") as zf:
             zf.extractall(dest_dir)
+        if saved_config_bytes is not None and not os.path.exists(existing_cfg):
+            try:
+                with open(existing_cfg, "wb") as f:
+                    f.write(saved_config_bytes)
+            except OSError:
+                pass
 
         self._enabled_state[pid] = True
         self._save_state()
@@ -963,7 +1011,7 @@ class PluginManager(QObject):
         return True, f"Uninstalled '{plugin_id}'."
 
     def list_plugins(self) -> List[Dict[str, Any]]:
-        core_ids = {c["id"] for c in self._remote_catalog}
+        core_ids = {c["id"] for c in self._remote_catalog if c.get("core", True)}
         out = []
         for pid, info in self._registry.items():
             m = info["manifest"]
@@ -985,37 +1033,80 @@ class PluginManager(QObject):
         return out
 
     def refresh_core_catalog_async(self):
-        """Fetches the latest plugins/catalog.json from GitHub in a background thread."""
+        """Fetches the latest plugins/catalog.json from GitHub and the Calyx Website catalog in a background thread."""
         import threading
         import urllib.request
 
         def _fetch():
-            urls = [
+            github_urls = [
                 "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/catalog.json",
                 "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins/catalog.json",
             ]
-            for url in urls:
+            merged_by_id: Dict[str, Dict[str, Any]] = {}
+            for url in github_urls:
                 try:
                     req = urllib.request.Request(url, headers={"User-Agent": "StreamerCalyx-Catalog/1.0"})
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                     if isinstance(data, list) and data:
-                        self._remote_catalog = data
-                        self.catalog_updated.emit()
-                        return
+                        for entry in data:
+                            if isinstance(entry, dict) and entry.get("id"):
+                                merged_by_id[entry["id"]] = {
+                                    **entry,
+                                    "core": bool(entry.get("core", True)),
+                                    "location": str(entry.get("location") or entry.get("source") or "GitHub"),
+                                }
+                        break
                 except Exception:
                     continue
+
+            if not merged_by_id:
+                for entry in CORE_PLUGIN_CATALOG:
+                    merged_by_id[entry["id"]] = {
+                        **entry,
+                        "core": bool(entry.get("core", True)),
+                        "location": str(entry.get("location") or "GitHub"),
+                    }
+
+            website_url = os.environ.get("CALYX_WEBSITE_CATALOG_URL", WEBSITE_PLUGIN_CATALOG_URL).strip()
+            if website_url:
+                try:
+                    req = urllib.request.Request(website_url, headers={"User-Agent": "StreamerCalyx-Catalog/1.0"})
+                    with urllib.request.urlopen(req, timeout=8) as resp:
+                        wdata = json.loads(resp.read().decode("utf-8"))
+                    wlist = wdata.get("plugins", []) if isinstance(wdata, dict) else wdata
+                    if isinstance(wlist, list):
+                        for entry in wlist:
+                            if isinstance(entry, dict) and entry.get("id"):
+                                if not bool(entry.get("certified", False)):
+                                    continue
+                                pid = entry["id"]
+                                if pid not in merged_by_id:
+                                    merged_by_id[pid] = {
+                                        **entry,
+                                        "core": bool(entry.get("core", False)),
+                                        "certified": True,
+                                        "location": str(entry.get("location") or entry.get("source") or "Calyx Website"),
+                                    }
+                except Exception:
+                    pass
+
+            if merged_by_id:
+                self._remote_catalog = list(merged_by_id.values())
+                self.catalog_updated.emit()
 
         threading.Thread(target=_fetch, daemon=True).start()
 
     def list_core_catalog(self) -> List[Dict[str, Any]]:
-        """Returns the official downloadable core plugins with current install status."""
+        """Returns official downloadable plugins (GitHub & Calyx Website) with install status."""
         out = []
         for entry in self._remote_catalog:
             pid = entry["id"]
             installed_info = self._registry.get(pid)
             out.append({
                 **entry,
+                "core": bool(entry.get("core", True)),
+                "location": str(entry.get("location") or entry.get("source") or "GitHub"),
                 "installed": installed_info is not None,
                 "enabled": bool(installed_info["enabled"]) if installed_info else False,
                 "loaded": bool(installed_info and installed_info["instance"] is not None),
@@ -1047,22 +1138,6 @@ class PluginManager(QObject):
                 last_err = f"HTTP {e.code} fetching {candidate_url}"
             except Exception as e:
                 last_err = f"Download failed: {e}"
-        if not data:
-            # Offline / local bundle fallback: check bundled plugins/<plugin_id>.calyxplugin
-            candidate_bases = [os.path.dirname(os.path.abspath(__file__))]
-            meipass = getattr(sys, "_MEIPASS", None)
-            if meipass:
-                candidate_bases.insert(0, meipass)
-            for base in candidate_bases:
-                local_pkg = os.path.join(base, "plugins", f"{plugin_id}.calyxplugin")
-                if os.path.isfile(local_pkg):
-                    try:
-                        with open(local_pkg, "rb") as lf:
-                            data = lf.read()
-                        if data:
-                            break
-                    except Exception:
-                        pass
         if not data:
             return False, last_err or "Downloaded archive is empty."
         try:
@@ -1215,14 +1290,6 @@ class PluginManager(QObject):
                     return False
                 self._record_plugin_error(plugin_id, f"register_hotkey '{hotkey_str}': unsupported Win32 hotkey chord")
                 return False
-            if sys.platform.startswith("linux"):
-                from input_manager import get_global_hotkey_dispatcher, parse_x11_hotkey
-                if parse_x11_hotkey(hotkey_str):
-                    hk_ids = get_global_hotkey_dispatcher().register(hotkey_str, _guarded)
-                    if hk_ids:
-                        self._hotkey_hooks.setdefault(plugin_id, []).append(hk_ids)
-                        return True
-                    return False
             return False
         except Exception as e:
             self._record_plugin_error(plugin_id, f"register_hotkey '{hotkey_str}': {e}")
@@ -1271,7 +1338,104 @@ class PluginManager(QObject):
 
     def get_service_policy(self, service_name: str) -> Dict[str, Any]:
         svc = self._services.get(str(service_name or "").strip().lower())
-        return dict(svc.get("policy", {})) if svc else {}
+
+    # ------------------------------------------------------------------
+    # Stream Launchpad Plugin Actions & Abort Hooks
+    # ------------------------------------------------------------------
+    def register_launch_action(
+        self,
+        plugin_id: str,
+        action_id: str,
+        label: str,
+        callback: Callable[[], Any],
+        tooltip: str = "",
+        default_enabled: bool = True,
+        deorbit_callback: Optional[Callable[[], Any]] = None,
+    ) -> bool:
+        aid = str(action_id or "").strip()
+        lbl = str(label or "").strip()
+        if not aid or not lbl or not callable(callback):
+            return False
+        info = self._registry.get(plugin_id, {})
+        plugin_name = (info.get("manifest") or {}).get("name", plugin_id)
+        self._launch_actions = [
+            a for a in self._launch_actions
+            if not (a["plugin_id"] == plugin_id and a["action_id"] == aid)
+        ]
+        self._launch_actions.append({
+            "key": f"{plugin_id}:{aid}",
+            "plugin_id": plugin_id,
+            "plugin_name": plugin_name,
+            "action_id": aid,
+            "label": lbl,
+            "tooltip": str(tooltip or ""),
+            "default_enabled": bool(default_enabled),
+            "callback": callback,
+            "deorbit_callback": deorbit_callback if callable(deorbit_callback) else None,
+        })
+        self.launch_actions_changed.emit()
+        return True
+
+    def unregister_launch_action(self, plugin_id: str, action_id: Optional[str] = None) -> None:
+        before = len(self._launch_actions)
+        if action_id is None:
+            self._launch_actions = [a for a in self._launch_actions if a["plugin_id"] != plugin_id]
+        else:
+            aid = str(action_id).strip()
+            self._launch_actions = [
+                a for a in self._launch_actions
+                if not (a["plugin_id"] == plugin_id and a["action_id"] == aid)
+            ]
+        if len(self._launch_actions) != before:
+            self.launch_actions_changed.emit()
+
+    def get_launch_actions(self) -> List[Dict[str, Any]]:
+        return [dict(a) for a in self._launch_actions]
+
+    def abort_launch(self, source_id: str, reason: str = "") -> None:
+        msg = str(reason or "").strip() or f"{source_id} requested launch abort."
+        self._launch_abort_reason = msg
+        log_debug("LAUNCHPAD", f"Launch abort requested by '{source_id}': {msg}")
+        self.launch_abort_requested.emit(str(source_id), msg)
+
+    def execute_launch_action(self, plugin_id: str, action_id: str) -> Tuple[bool, str]:
+        target = next(
+            (a for a in self._launch_actions if a["plugin_id"] == plugin_id and a["action_id"] == action_id),
+            None,
+        )
+        if not target:
+            return True, ""
+        self._launch_abort_reason = None
+        try:
+            res = target["callback"]()
+            if self._launch_abort_reason:
+                return False, self._launch_abort_reason
+            if res is False:
+                return False, f"{target['label']} failed to start."
+            if isinstance(res, (tuple, list)) and len(res) >= 1 and res[0] is False:
+                err_msg = str(res[1]) if len(res) > 1 and res[1] else f"{target['label']} failed to start."
+                return False, err_msg
+            return True, ""
+        except Exception as e:
+            self._record_plugin_error(plugin_id, f"launch_action '{action_id}': {e}")
+            return False, str(e)
+
+    def execute_deorbit_action(self, plugin_id: str, action_id: str) -> Tuple[bool, str]:
+        target = next(
+            (a for a in self._launch_actions if a["plugin_id"] == plugin_id and a["action_id"] == action_id),
+            None,
+        )
+        if not target:
+            return True, ""
+        cb = target.get("deorbit_callback")
+        if not callable(cb):
+            return True, ""
+        try:
+            cb()
+            return True, ""
+        except Exception as e:
+            self._record_plugin_error(plugin_id, f"deorbit_action '{action_id}': {e}")
+            return False, str(e)
 
     def list_services(self) -> List[Dict[str, Any]]:
         return [

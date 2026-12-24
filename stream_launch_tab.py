@@ -1,7 +1,4 @@
 import os
-import sys
-import shutil
-import subprocess
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -63,6 +60,9 @@ class IFTTTRulesDialog(QDialog):
         self.txt_trigger_param.setPlaceholderText("Scene filter (for Scene Switch, optional)")
         grid.addWidget(self.txt_trigger_param, 0, 2)
 
+        self.combo_trigger_scene = QComboBox()
+        grid.addWidget(self.combo_trigger_scene, 0, 2)
+
         grid.addWidget(QLabel("<b>THEN THAT:</b>"), 1, 0)
         self.combo_action = QComboBox()
         for aid, alabel in IFTTT_ACTIONS:
@@ -72,6 +72,14 @@ class IFTTTRulesDialog(QDialog):
         self.txt_action_param = QLineEdit()
         self.txt_action_param.setPlaceholderText("Target (Scene / Mic / Chat Msg / #Color / Note)")
         grid.addWidget(self.txt_action_param, 1, 2)
+
+        self.combo_action_scene = QComboBox()
+        grid.addWidget(self.combo_action_scene, 1, 2)
+
+        self._populate_scene_dropdowns()
+        self.combo_trigger.currentIndexChanged.connect(self._update_param_inputs)
+        self.combo_action.currentIndexChanged.connect(self._update_param_inputs)
+        self._update_param_inputs()
 
         btn_add = QPushButton("➕ Add Rule")
         btn_add.setStyleSheet("background-color: #9146ff; color: white; font-weight: bold; padding: 4px 10px;")
@@ -112,11 +120,54 @@ class IFTTTRulesDialog(QDialog):
             txt = f"{st} IF {trig_map.get(r.get('trigger'), r.get('trigger'))}{tp}  ==>  {act_map.get(r.get('action'), r.get('action'))}{ap}"
             self.list_rules.addItem(QListWidgetItem(txt))
 
+    def _populate_scene_dropdowns(self):
+        scenes = []
+        slobs = getattr(self.ifttt_engine, "slobs_client", None) if self.ifttt_engine else None
+        if slobs and hasattr(slobs, "is_connected") and slobs.is_connected() and hasattr(slobs, "fetch_scenes"):
+            try:
+                for sc in slobs.fetch_scenes() or []:
+                    name = (sc.get("name") or "").strip() if isinstance(sc, dict) else str(sc).strip()
+                    if name and name not in scenes:
+                        scenes.append(name)
+            except Exception:
+                pass
+
+        self.combo_trigger_scene.clear()
+        self.combo_trigger_scene.addItem("(Any Scene)", "")
+        for name in scenes:
+            self.combo_trigger_scene.addItem(name, name)
+
+        self.combo_action_scene.clear()
+        if scenes:
+            self.combo_action_scene.setEditable(False)
+            for name in scenes:
+                self.combo_action_scene.addItem(name, name)
+        else:
+            self.combo_action_scene.setEditable(True)
+            self.combo_action_scene.setPlaceholderText("Connect OBS/SLOBS for scene list or type scene...")
+
+    def _update_param_inputs(self):
+        tid = self.combo_trigger.currentData()
+        is_trig_scene = (tid == "scene_switched")
+        self.combo_trigger_scene.setVisible(is_trig_scene)
+        self.txt_trigger_param.setVisible(not is_trig_scene)
+
+        aid = self.combo_action.currentData()
+        is_act_scene = (aid == "switch_scene")
+        self.combo_action_scene.setVisible(is_act_scene)
+        self.txt_action_param.setVisible(not is_act_scene)
+
     def _add_rule(self):
         tid = self.combo_trigger.currentData()
         aid = self.combo_action.currentData()
-        tp = self.txt_trigger_param.text().strip()
-        ap = self.txt_action_param.text().strip()
+        if tid == "scene_switched":
+            tp = str(self.combo_trigger_scene.currentData() or "").strip()
+        else:
+            tp = self.txt_trigger_param.text().strip()
+        if aid == "switch_scene":
+            ap = str(self.combo_action_scene.currentData() or self.combo_action_scene.currentText() or "").strip()
+        else:
+            ap = self.txt_action_param.text().strip()
         self._rules.append({
             "id": f"rule_{len(self._rules) + 1}_{tid}",
             "enabled": True,
@@ -279,6 +330,36 @@ class StreamLaunchTab(QWidget):
         chk_row2.addStretch()
         opt_layout.addLayout(chk_row2)
 
+        self._plugin_launch_checks = {}
+        self.plugin_launch_layout = QVBoxLayout()
+        self.plugin_launch_layout.setContentsMargins(0, 2, 0, 0)
+        self.plugin_launch_layout.setSpacing(4)
+        opt_layout.addLayout(self.plugin_launch_layout)
+
+        scene_row = QHBoxLayout()
+        scene_row.setSpacing(8)
+        lbl_req_sc = QLabel("🎬 Required Pre-Launch Scene:")
+        lbl_req_sc.setStyleSheet("font-size: 11px; color: #efeff1;")
+        lbl_req_sc.setToolTip("Optional: verify OBS/Streamlabs is on this scene before going live on Go for Launch.")
+        scene_row.addWidget(lbl_req_sc)
+        self.combo_launch_scene = QComboBox()
+        self.combo_launch_scene.setMinimumWidth(180)
+        self.combo_launch_scene.setToolTip("Select the scene OBS/Streamlabs should be on before going live.")
+        self.combo_launch_scene.addItem("(Any Scene — No Check)", "")
+        saved_req_sc = getattr(self.overlay, "launch_required_scene", "") if self.overlay else ""
+        if saved_req_sc:
+            self.combo_launch_scene.addItem(saved_req_sc, saved_req_sc)
+            self.combo_launch_scene.setCurrentIndex(1)
+        self.combo_launch_scene.currentIndexChanged.connect(self._on_launch_scene_changed)
+        scene_row.addWidget(self.combo_launch_scene, 1)
+        opt_layout.addLayout(scene_row)
+        self._rebuild_plugin_launch_actions()
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if pm and hasattr(pm, "launch_actions_changed"):
+            pm.launch_actions_changed.connect(self._rebuild_plugin_launch_actions)
+        if pm and hasattr(pm, "launch_abort_requested"):
+            pm.launch_abort_requested.connect(self._on_plugin_abort_requested)
+
         self.lbl_chk_gateway = QLabel("• 🌐 Armed Destinations: <b>Twitch</b>")
         self.lbl_chk_gateway.setWordWrap(True)
         self.lbl_chk_gateway.setStyleSheet("font-size: 11px; color: #efeff1;")
@@ -415,9 +496,11 @@ class StreamLaunchTab(QWidget):
         self.chk_deorbit_mute = QCheckBox("Mute Mics")
         self.chk_deorbit_cycler = QCheckBox("Start Credits / Cycler")
         self.chk_deorbit_stop = QCheckBox("Stop Stream at 0s")
+        self.chk_deorbit_close_slobs = QCheckBox("Close OBS / SLOBS at 0s")
         row_de_chks.addWidget(self.chk_deorbit_mute)
         row_de_chks.addWidget(self.chk_deorbit_cycler)
         row_de_chks.addWidget(self.chk_deorbit_stop)
+        row_de_chks.addWidget(self.chk_deorbit_close_slobs)
         row_de_chks.addStretch()
         lay_de.addLayout(row_de_chks)
 
@@ -486,6 +569,13 @@ class StreamLaunchTab(QWidget):
         btn_refresh.clicked.connect(self.refresh_telemetry)
         lay_auto.addWidget(btn_refresh)
 
+        self.btn_capture_profile = QPushButton("📸 Capture OBS / SLOBS Profile (Scenes, Sources & Hotkeys)")
+        self.btn_capture_profile.setToolTip(
+            "Snapshots scenes, audio sources, scene items, and hotkeys from OBS/Streamlabs so Calyx can preload them when offline."
+        )
+        self.btn_capture_profile.clicked.connect(self._on_capture_obs_profile)
+        lay_auto.addWidget(self.btn_capture_profile)
+
         layout.addWidget(card_auto)
 
         # ------------------ CARD 3: STREAMER PRE-FLIGHT CHECKLIST ------------------
@@ -541,6 +631,7 @@ class StreamLaunchTab(QWidget):
 
         # Populate saved or default checklist
         self._populate_checklist()
+        self._refresh_launch_scene_dropdown()
         self.refresh_telemetry()
 
         # Connect periodic auto-refresh timer (every 4 seconds)
@@ -595,6 +686,7 @@ class StreamLaunchTab(QWidget):
                 self.lbl_chk_slobs.setText("• 📡 Streamlabs Desktop: <b style='color: #22c55e;'>Connected (Live Pipe)</b>")
                 sc_name = getattr(self.slobs_client, "_active_scene_name", "") or "Active"
                 self.lbl_chk_scene.setText(f"• 🎬 Active Broadcast Scene: <b style='color: #38bdf8;'>{sc_name}</b>")
+                self._refresh_launch_scene_dropdown()
 
                 # Watchdog check: Auto-reset launchpad if stream ended directly in SLOBS
                 if hasattr(self.slobs_client, "get_streaming_status"):
@@ -691,7 +783,46 @@ class StreamLaunchTab(QWidget):
             if hasattr(self.overlay, "save_settings"):
                 self.overlay.save_settings()
         log_debug("LAUNCHPAD", f"Launch options updated: start_chrono={c_val}, start_trivia={t_val}, discord={d_val}")
+        self._refresh_launch_scene_dropdown()
         self.refresh_telemetry()
+
+    def _on_launch_scene_changed(self):
+        if not hasattr(self, "combo_launch_scene"):
+            return
+        sel = str(self.combo_launch_scene.currentData() or "").strip()
+        if self.overlay:
+            self.overlay.launch_required_scene = sel
+            if hasattr(self.overlay, "save_settings"):
+                self.overlay.save_settings()
+        log_debug("LAUNCHPAD", f"Required pre-launch scene set to: '{sel or 'Any'}'")
+
+    def _refresh_launch_scene_dropdown(self):
+        if not hasattr(self, "combo_launch_scene") or not self.slobs_client:
+            return
+        try:
+            scenes = self.slobs_client.fetch_scenes() or []
+        except Exception:
+            scenes = []
+        names = []
+        for sc in scenes:
+            n = (sc.get("name") or "").strip() if isinstance(sc, dict) else str(sc).strip()
+            if n and n not in names:
+                names.append(n)
+        saved = str(getattr(self.overlay, "launch_required_scene", "") if self.overlay else "" or "").strip()
+        if not names and not saved:
+            return
+        self.combo_launch_scene.blockSignals(True)
+        try:
+            self.combo_launch_scene.clear()
+            self.combo_launch_scene.addItem("(Any Scene — No Check)", "")
+            for n in names:
+                self.combo_launch_scene.addItem(n, n)
+            if saved and saved not in names:
+                self.combo_launch_scene.addItem(saved, saved)
+            idx = self.combo_launch_scene.findData(saved)
+            self.combo_launch_scene.setCurrentIndex(idx if idx >= 0 else 0)
+        finally:
+            self.combo_launch_scene.blockSignals(False)
 
     def _populate_checklist(self):
         # Clear existing
@@ -766,8 +897,29 @@ class StreamLaunchTab(QWidget):
                 self.overlay.save_settings()
 
 
+    def _on_capture_obs_profile(self):
+        if not self.slobs_client or not self.slobs_client.is_connected():
+            QMessageBox.warning(
+                self,
+                "OBS / Streamlabs Not Connected",
+                "Please open and connect OBS / Streamlabs Desktop first before capturing its profile.",
+            )
+            return
+        if hasattr(self.slobs_client, "capture_and_save_profile"):
+            ok, msg, _ = self.slobs_client.capture_and_save_profile()
+            self._refresh_launch_scene_dropdown()
+            if ok:
+                if hasattr(self.overlay, "show_hud_toast"):
+                    self.overlay.show_hud_toast(f"📸 {msg}", True)
+                QMessageBox.information(self, "Profile Captured", msg)
+            else:
+                QMessageBox.warning(self, "Capture Failed", msg)
+
     def _find_broadcast_app_executable(self) -> str:
         """Locates Streamlabs Desktop or OBS Studio executable on disk."""
+        custom = str(getattr(self.overlay, "broadcast_app_exe", "") if self.overlay else "" or "").strip()
+        if custom and os.path.exists(custom):
+            return custom
         candidates = []
         if sys.platform == "win32":
             pf = os.environ.get("ProgramFiles", r"C:\Program Files")
@@ -798,14 +950,11 @@ class StreamLaunchTab(QWidget):
             except Exception:
                 pass
         else:
-            for cmd in ("streamlabs-desktop", "obs", "obs-studio"):
+            import shutil
+            for cmd in ("streamlabs-desktop", "obs"):
                 p = shutil.which(cmd)
                 if p:
                     candidates.append(p)
-            candidates.extend([
-                "/var/lib/flatpak/exports/bin/com.obsproject.Studio",
-                os.path.expanduser("~/.local/share/flatpak/exports/bin/com.obsproject.Studio"),
-            ])
         for p in candidates:
             if p and os.path.isfile(p):
                 return p
@@ -815,6 +964,7 @@ class StreamLaunchTab(QWidget):
         """Checks if Streamlabs Desktop or OBS Studio process is currently running."""
         if sys.platform == "win32":
             try:
+                import subprocess
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 out = subprocess.check_output(
                     ["tasklist", "/NH"],
@@ -825,55 +975,14 @@ class StreamLaunchTab(QWidget):
                 return any(n in out for n in ("streamlabs desktop.exe", "streamlabs obs.exe", "obs64.exe", "obs32.exe"))
             except Exception:
                 return False
-        else:
-            targets = {"obs", "obs-studio", "com.obsproject.studio", "streamlabs-desktop", "streamlabs"}
-            own_pid = str(os.getpid())
-            try:
-                if os.path.isdir("/proc"):
-                    for entry in os.listdir("/proc"):
-                        if not entry.isdigit() or entry == own_pid:
-                            continue
-                        proc_dir = os.path.join("/proc", entry)
-                        try:
-                            with open(os.path.join(proc_dir, "comm"), "r", encoding="utf-8", errors="ignore") as f:
-                                comm = f.read().strip().lower()
-                            if comm in targets:
-                                return True
-                        except OSError:
-                            pass
-                        try:
-                            with open(os.path.join(proc_dir, "cmdline"), "rb") as f:
-                                raw = f.read()
-                            if raw:
-                                parts = [p.decode("utf-8", errors="ignore") for p in raw.split(b"\x00") if p]
-                                if parts:
-                                    exe_base = os.path.basename(parts[0]).strip().lower()
-                                    if exe_base in targets:
-                                        return True
-                                    if exe_base in ("flatpak", "bwrap", "env"):
-                                        for tok in parts[1:]:
-                                            if os.path.basename(tok).strip().lower() in targets:
-                                                return True
-                        except OSError:
-                            pass
-            except Exception:
-                pass
-            return False
+        return False
 
     def _start_wait_for_broadcast_app(self, exe_path: str = ""):
         """Launches OBS/SLOBS if not running yet and polls until RPC is connected and ready."""
         if exe_path and not self._is_broadcast_process_running():
             try:
-                if sys.platform == "win32":
-                    subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path) or None)
-                else:
-                    subprocess.Popen(
-                        [exe_path],
-                        cwd=os.path.dirname(exe_path) or None,
-                        start_new_session=True,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
+                import subprocess
+                subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path) or None)
                 log_debug("LAUNCHPAD", f"Launched broadcast app: {exe_path}")
             except Exception as e:
                 QMessageBox.warning(self, "Launch Failed", f"Could not start broadcast software:\n{e}")
@@ -1001,91 +1110,234 @@ class StreamLaunchTab(QWidget):
                         pass
                 self.reset_to_standby(stop_timers=True)
 
+    def _rebuild_plugin_launch_actions(self):
+        if not hasattr(self, "plugin_launch_layout"):
+            return
+        while self.plugin_launch_layout.count() > 0:
+            item = self.plugin_launch_layout.takeAt(0)
+            if item and item.widget():
+                item.widget().deleteLater()
+        self._plugin_launch_checks.clear()
+
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if not pm or not hasattr(pm, "get_launch_actions"):
+            return
+        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        if not isinstance(saved, dict):
+            saved = {}
+
+        for act in pm.get_launch_actions():
+            key = act["key"]
+            chk = QCheckBox(act["label"])
+            chk.setStyleSheet("font-size: 11px; color: #efeff1;")
+            if act.get("tooltip"):
+                chk.setToolTip(act["tooltip"])
+            chk.setChecked(bool(saved.get(key, act.get("default_enabled", True))))
+            chk.toggled.connect(lambda checked, k=key: self._on_plugin_launch_option_toggled(k, checked))
+            self.plugin_launch_layout.addWidget(chk)
+            self._plugin_launch_checks[key] = chk
+
+    def _on_plugin_launch_option_toggled(self, key: str, checked: bool):
+        if self.overlay:
+            lpa = getattr(self.overlay, "launch_plugin_actions", None)
+            if not isinstance(lpa, dict):
+                lpa = {}
+                self.overlay.launch_plugin_actions = lpa
+            lpa[key] = bool(checked)
+            if hasattr(self.overlay, "save_settings"):
+                self.overlay.save_settings()
+        log_debug("LAUNCHPAD", f"Plugin launch option '{key}' -> {bool(checked)}")
+
+    def _on_plugin_abort_requested(self, source_id: str, reason: str):
+        if getattr(self, "_executing_launch", False):
+            return
+        if self._is_live:
+            self.abort_launch(f"[{source_id}] {reason}", show_dialog=True, stop_slobs_if_live=True)
+
+    def _run_plugin_launch_actions(self) -> tuple:
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if not pm or not hasattr(pm, "get_launch_actions"):
+            return True, ""
+        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        for act in pm.get_launch_actions():
+            key = act["key"]
+            chk = self._plugin_launch_checks.get(key) if hasattr(self, "_plugin_launch_checks") else None
+            is_enabled = chk.isChecked() if chk is not None else bool(saved.get(key, act.get("default_enabled", True)))
+            if not is_enabled:
+                continue
+            ok, err = pm.execute_launch_action(act["plugin_id"], act["action_id"])
+            if not ok:
+                pname = act.get("plugin_name") or act["plugin_id"]
+                return False, f"{pname}: {err}"
+        return True, ""
+
+    def abort_launch(self, reason: str, show_dialog: bool = True, stop_slobs_if_live: bool = True):
+        """Aborts an active or in-progress launch on plugin or Calyx core error."""
+        self._launch_grace_until = 0.0
+        self._plugin_launch_actions_ran = False
+        log_debug("LAUNCHPAD", f"LAUNCH ABORTED: {reason}")
+        if stop_slobs_if_live and self.slobs_client and self.slobs_client.is_connected():
+            try:
+                cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
+                if cur_status in ("live", "starting"):
+                    self.slobs_client._call_rpc("stopStreaming", "StreamingService")
+            except Exception:
+                pass
+        self.reset_to_standby(stop_timers=True)
+        if hasattr(self.overlay, "flash_temporary_alert"):
+            self.overlay.flash_temporary_alert(duration_ms=1500, color=QColor("#ef4444"))
+        if hasattr(self.overlay, "show_hud_toast"):
+            self.overlay.show_hud_toast(f"🛑 Launch Aborted: {reason}", False)
+        if show_dialog:
+            QMessageBox.warning(self, "Stream Launch Aborted", f"Go for Launch was aborted due to an error:\n\n{reason}")
+
     def _start_launch_automation_tools(self):
-        """Starts Chronos and Trivia/Text Cycler if their Launchpad auto-start options are enabled."""
+        """Starts Chronos, Trivia/Text Cycler, and checked plugin launch actions."""
         if not self.overlay:
             return
+        if not getattr(self, "_plugin_launch_actions_ran", False):
+            ok, err = self._run_plugin_launch_actions()
+            if not ok:
+                self.abort_launch(err, show_dialog=True, stop_slobs_if_live=True)
+                return
+            self._plugin_launch_actions_ran = True
+
         start_chrono = self.chk_launch_chrono.isChecked() if hasattr(self, "chk_launch_chrono") else getattr(self.overlay, "launch_start_chrono", True)
         if start_chrono:
             if hasattr(self.overlay, "chronos_engine") and self.overlay.chronos_engine:
-                try:
-                    self.overlay.chronos_engine.start()
-                    log_debug("LAUNCHPAD", "Started Chronos stream timers.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Chronos start error: {e}")
+                self.overlay.chronos_engine.start()
+                log_debug("LAUNCHPAD", "Started Chronos stream timers.")
         else:
             log_debug("LAUNCHPAD", "Skipping Chronos start (launch option unchecked).")
 
         start_trivia = self.chk_launch_trivia.isChecked() if hasattr(self, "chk_launch_trivia") else getattr(self.overlay, "launch_start_trivia", True)
         if start_trivia:
             if hasattr(self.overlay, "cycler_engine") and self.overlay.cycler_engine:
-                try:
-                    self.overlay.cycler_engine.start()
-                    log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
-                except Exception as e:
-                    log_debug("LAUNCHPAD", f"Cycler start error: {e}")
+                self.overlay.cycler_engine.start()
+                log_debug("LAUNCHPAD", "Started Trivia / Rotating Text cycler.")
         else:
             log_debug("LAUNCHPAD", "Skipping Trivia Cycler start (launch option unchecked).")
 
     def _execute_launch_sequence(self):
         # Trigger Launch!
         import time as _t
-        self._launch_grace_until = _t.time() + 15.0
-        log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
+        self._executing_launch = True
+        try:
+            self._launch_grace_until = _t.time() + 15.0
+            log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
 
-        # Rotate Auto-Clip & Moments logs for this new stream session
-        if self.overlay:
-            ac = getattr(self.overlay, "auto_clip_engine", None)
-            if ac and hasattr(ac, "start_new_session_log"):
-                ac.start_new_session_log()
-            ml = getattr(self.overlay, "moments_logger", None)
-            if ml and hasattr(ml, "reset_session"):
-                ml.reset_session()
-        
-        # 1. Start Stream in SLOBS if connected (reconnect if needed)
-        if not self.slobs_client.is_connected():
-            try:
-                self.slobs_client.connect_client()
-            except Exception:
-                pass
-        if self.slobs_client.is_connected():
-            try:
-                cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
-                if cur_status not in ("live", "starting"):
-                    if getattr(self.slobs_client, "_mode", "local") == "remote":
-                        self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
+            # 0. Run checked Plugin Launchpad Actions first (so plugins can abort before going live)
+            ok_plugins, plugin_err = self._run_plugin_launch_actions()
+            if not ok_plugins:
+                self.abort_launch(plugin_err, show_dialog=True, stop_slobs_if_live=False)
+                return
+            self._plugin_launch_actions_ran = True
+
+            # Rotate Auto-Clip & Moments logs for this new stream session
+            if self.overlay:
+                ac = getattr(self.overlay, "auto_clip_engine", None)
+                if ac and hasattr(ac, "start_new_session_log"):
+                    ac.start_new_session_log()
+                ml = getattr(self.overlay, "moments_logger", None)
+                if ml and hasattr(ml, "reset_session"):
+                    ml.reset_session()
+
+            # 0b. Verify Required Pre-Launch Scene in OBS/SLOBS if configured
+            req_scene = str(
+                self.combo_launch_scene.currentData()
+                if hasattr(self, "combo_launch_scene")
+                else (getattr(self.overlay, "launch_required_scene", "") if self.overlay else "")
+                or ""
+            ).strip()
+            if req_scene and self.slobs_client.is_connected():
+                cur_scene = ""
+                try:
+                    if hasattr(self.slobs_client, "fetch_active_scene"):
+                        info = self.slobs_client.fetch_active_scene()
+                        if isinstance(info, dict):
+                            cur_scene = str(info.get("name", "") or "").strip()
+                except Exception:
+                    pass
+                if not cur_scene:
+                    cur_scene = str(getattr(self.slobs_client, "_active_scene_name", "") or "").strip()
+                if cur_scene.lower() != req_scene.lower():
+                    ans = QMessageBox.question(
+                        self,
+                        "Wrong Active Scene",
+                        f"OBS / Streamlabs Desktop is currently on scene '{cur_scene or 'Unknown'}', "
+                        f"not your selected pre-launch scene '{req_scene}'.\n\n"
+                        f"Would you like to switch to '{req_scene}' and continue launching?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    )
+                    if ans == QMessageBox.StandardButton.Yes:
+                        try:
+                            if hasattr(self.slobs_client, "make_scene_active"):
+                                self.slobs_client.make_scene_active(req_scene)
+                                log_debug("LAUNCHPAD", f"Switched OBS/SLOBS to required pre-launch scene '{req_scene}'.")
+                        except Exception as e:
+                            self.abort_launch(f"Failed to switch to scene '{req_scene}': {e}", show_dialog=True, stop_slobs_if_live=False)
+                            return
                     else:
-                        self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
-                    log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
-                else:
-                    log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
-            except Exception as e:
-                log_debug("LAUNCHPAD", f"Error toggling streaming: {e}")
-        else:
-            log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
+                        self.abort_launch(
+                            f"Active scene was '{cur_scene or 'Unknown'}' instead of '{req_scene}'.",
+                            show_dialog=False,
+                            stop_slobs_if_live=False,
+                        )
+                        return
 
-        # 2 & 3. Start Chronos Timers and Rotating Trivia Cycler (if options enabled)
-        self._start_launch_automation_tools()
+            # 1. Start Stream in SLOBS if connected (reconnect if needed)
+            if not self.slobs_client.is_connected():
+                try:
+                    self.slobs_client.connect_client()
+                except Exception:
+                    pass
+            if self.slobs_client.is_connected():
+                try:
+                    cur_status = self.slobs_client.get_streaming_status() if hasattr(self.slobs_client, "get_streaming_status") else "offline"
+                    if cur_status not in ("live", "starting"):
+                        if getattr(self.slobs_client, "_mode", "local") == "remote":
+                            res = self.slobs_client._call_rpc_ws_async("toggleStreaming", "StreamingService")
+                        else:
+                            res = self.slobs_client._call_rpc("toggleStreaming", "StreamingService")
+                        if res is False:
+                            raise RuntimeError("OBS / Streamlabs Desktop rejected toggleStreaming.")
+                        log_debug("LAUNCHPAD", "Dispatched toggleStreaming to Streamlabs StreamingService.")
+                    else:
+                        log_debug("LAUNCHPAD", f"SLOBS already {cur_status}; skipping toggleStreaming.")
+                except Exception as e:
+                    self.abort_launch(f"Broadcast start failed: {e}", show_dialog=True, stop_slobs_if_live=False)
+                    return
+            else:
+                log_debug("LAUNCHPAD", "Streamlabs not connected; continuing local timers.")
 
-        # 4. Flash temporary green confirmation border
-        if hasattr(self.overlay, "flash_temporary_alert"):
-            self.overlay.flash_temporary_alert(duration_ms=2000, color=QColor("#22c55e"))
-
-        # 5. Play chime
-        if hasattr(self.overlay, "soundboard_engine") and self.overlay.soundboard_engine:
+            # 2 & 3. Start Chronos Timers and Rotating Trivia Cycler (if options enabled)
             try:
-                self.overlay.soundboard_engine.play_marker_chime()
-            except Exception:
-                pass
+                self._start_launch_automation_tools()
+            except Exception as e:
+                self.abort_launch(f"Launch automation error: {e}", show_dialog=True, stop_slobs_if_live=True)
+                return
 
-        # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
-        if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
-            if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
-                self.overlay.dispatch_discord_webhook(force=False)
+            # 4. Flash temporary green confirmation border
+            if hasattr(self.overlay, "flash_temporary_alert"):
+                self.overlay.flash_temporary_alert(duration_ms=2000, color=QColor("#22c55e"))
 
-        self._set_live_state(True)
-        if hasattr(self.overlay, "show_hud_toast"):
-            self.overlay.show_hud_toast("🚀 STREAM LAUNCH INITIATED! Good luck with your broadcast!", True)
+            # 5. Play chime
+            if hasattr(self.overlay, "soundboard_engine") and self.overlay.soundboard_engine:
+                try:
+                    self.overlay.soundboard_engine.play_marker_chime()
+                except Exception:
+                    pass
+
+            # 6. Personal Discord Going-Live Webhook (only if explicitly armed)
+            if hasattr(self, "chk_launch_discord") and self.chk_launch_discord.isChecked():
+                if self.overlay and hasattr(self.overlay, "dispatch_discord_webhook"):
+                    self.overlay.dispatch_discord_webhook(force=False)
+
+            self._set_live_state(True)
+            if hasattr(self.overlay, "show_hud_toast"):
+                self.overlay.show_hud_toast("🚀 STREAM LAUNCH INITIATED! Good luck with your broadcast!", True)
+        finally:
+            self._executing_launch = False
 
     def _set_live_state(self, is_live: bool, stop_timers: bool = True):
         """Updates internal state, status indicator, button style, and optionally stops timers."""
@@ -1140,10 +1392,30 @@ class StreamLaunchTab(QWidget):
                 }
             """)
 
+    def _run_plugin_deorbit_actions(self):
+        pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
+        if not pm or not hasattr(pm, "get_launch_actions") or not hasattr(pm, "execute_deorbit_action"):
+            return
+        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        for act in pm.get_launch_actions():
+            if not callable(act.get("deorbit_callback")):
+                continue
+            key = act["key"]
+            chk = self._plugin_launch_checks.get(key) if hasattr(self, "_plugin_launch_checks") else None
+            is_enabled = chk.isChecked() if chk is not None else bool(saved.get(key, act.get("default_enabled", True)))
+            if not is_enabled:
+                continue
+            ok, err = pm.execute_deorbit_action(act["plugin_id"], act["action_id"])
+            if not ok:
+                log_debug("LAUNCHPAD", f"Plugin deorbit action '{key}' error: {err}")
+
     def reset_to_standby(self, stop_timers: bool = True):
         """Public method to return Launchpad to Standby mode, resetting button appearance and timers."""
         import time as _t
         self._standby_grace_until = _t.time() + 10.0
+        self._plugin_launch_actions_ran = False
+        if stop_timers:
+            self._run_plugin_deorbit_actions()
         self._set_live_state(False, stop_timers=stop_timers)
 
     def _on_slobs_streaming_status(self, status: str):
@@ -1173,6 +1445,7 @@ class StreamLaunchTab(QWidget):
             self.chk_deorbit_mute.setChecked(bool(de.mute_mics))
             self.chk_deorbit_cycler.setChecked(bool(de.start_credits_cycler))
             self.chk_deorbit_stop.setChecked(bool(de.stop_stream_on_finish))
+            self.chk_deorbit_close_slobs.setChecked(bool(getattr(de, "close_slobs_on_finish", False)))
             self.txt_deorbit_chat.setText(de.farewell_chat_message)
 
             de.deorbit_started.connect(self._on_deorbit_started)
@@ -1185,6 +1458,7 @@ class StreamLaunchTab(QWidget):
         self.chk_deorbit_mute.toggled.connect(self._sync_deorbit_settings)
         self.chk_deorbit_cycler.toggled.connect(self._sync_deorbit_settings)
         self.chk_deorbit_stop.toggled.connect(self._sync_deorbit_settings)
+        self.chk_deorbit_close_slobs.toggled.connect(self._sync_deorbit_settings)
         self.txt_deorbit_chat.editingFinished.connect(self._sync_deorbit_settings)
 
     def _sync_deorbit_settings(self):
@@ -1196,6 +1470,7 @@ class StreamLaunchTab(QWidget):
         de.mute_mics = self.chk_deorbit_mute.isChecked()
         de.start_credits_cycler = self.chk_deorbit_cycler.isChecked()
         de.stop_stream_on_finish = self.chk_deorbit_stop.isChecked()
+        de.close_slobs_on_finish = self.chk_deorbit_close_slobs.isChecked()
         de.farewell_chat_message = self.txt_deorbit_chat.text().strip()
         if hasattr(self.overlay, "save_settings"):
             self.overlay.save_settings()

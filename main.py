@@ -3,19 +3,13 @@ import os
 import time
 import json
 
-from platform_utils import (
-    get_app_data_dir,
-    is_pid_running,
-    open_path_in_os,
-    set_autostart,
-    is_autostart_enabled,
-)
-
 # Configure Multi-Monitor DPI scaling before Qt platform plugin initializes
 def get_initial_dpi_mode():
     try:
-        app_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
-        cfg_path = os.path.join(app_dir, "config.json")
+        appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
+        cfg_path = os.path.join(appdata_root, "StreamerCalyx", "config.json")
+        if not os.path.exists(cfg_path):
+            cfg_path = os.path.join(appdata_root, "ThaWizanator_Overlay", "config.json")
         if not os.path.exists(cfg_path):
             script_dir = os.path.dirname(os.path.abspath(__file__))
             cfg_path = os.path.join(script_dir, "config.json")
@@ -38,8 +32,8 @@ if sys.platform == "win32":
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
         pass
-    if "QT_QPA_PLATFORM" not in os.environ:
-        os.environ["QT_QPA_PLATFORM"] = "windows:dpiawareness=-1"
+
+os.environ["QT_QPA_PLATFORM"] = "windows:dpiawareness=-1"
 
 # Import components from our other local workspace files
 from updater import CURRENT_VERSION, BUILD_COMMIT, get_build_commit, get_full_version_string, UpdateCheckWorker, DownloadWorker, apply_update_and_restart
@@ -69,7 +63,21 @@ from input_manager import InputManager
 from auto_clip_engine import AutoClipEngine
 
 def get_app_directory():
-    return get_app_data_dir("StreamerCalyx", migrate_legacy=True)
+    if sys.platform == "win32":
+        appdata_root = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        appdata_root = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    new_dir = os.path.join(appdata_root, "StreamerCalyx")
+    old_dir = os.path.join(appdata_root, "ThaWizanator_Overlay")
+    if not os.path.exists(new_dir) and os.path.exists(old_dir):
+        try:
+            import shutil
+            shutil.copytree(old_dir, new_dir)
+        except Exception:
+            pass
+    if not os.path.exists(new_dir): 
+        os.makedirs(new_dir, exist_ok=True)
+    return new_dir
 
 APP_DIR = get_app_directory()
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -86,28 +94,30 @@ def obfuscate(data_str, key=140):
     if not data_str: return ""
     return "".join(chr(ord(c) ^ key) for c in data_str)
 
+def is_pid_running(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        SYNCHRONIZE = 0x00100000
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = kernel32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return False
+        exit_code = ctypes.c_ulong()
+        is_running = False
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+            STILL_ACTIVE = 259
+            is_running = (exit_code.value == STILL_ACTIVE)
+        kernel32.CloseHandle(handle)
+        return is_running
+    except Exception:
+        return False
+
 def check_single_instance():
     global lock_file_handle
     try:
-        if sys.platform != "win32":
-            # Advisory fcntl lock + PID check on Linux/POSIX
-            try:
-                import fcntl
-                fh = open(LOCK_FILE, "a+")
-                try:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    fh.close()
-                    return False
-                fh.seek(0)
-                fh.truncate()
-                fh.write(str(os.getpid()))
-                fh.flush()
-                lock_file_handle = fh
-                return True
-            except ImportError:
-                pass
-
         if os.path.exists(LOCK_FILE):
             # Check if previous PID recorded in lock file is still running
             try:
@@ -130,12 +140,61 @@ def check_single_instance():
         return False
 
 def set_autostart_registry(enable: bool) -> bool:
-    ok = set_autostart(enable, "StreamerCalyx", script_path=sys.argv[0] if sys.argv else __file__)
-    log_debug("SYSTEM", f"Autostart {'enabled' if enable else 'disabled'} ({'OK' if ok else 'FAILED'})")
-    return ok
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE
+        )
+        app_name = "StreamerCalyx"
+        # Always clean up legacy registry value if present
+        try:
+            winreg.DeleteValue(key, "HotKeyOverlayAlert")
+        except FileNotFoundError:
+            pass
+
+        if enable:
+            if getattr(sys, "frozen", False):
+                exe_path = f'"{sys.executable}"'
+            else:
+                exe_path = f'"{sys.executable}" "{os.path.abspath(sys.argv[0])}"'
+            winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, exe_path)
+            log_debug("SYSTEM", f"Set Windows startup registry key to: {exe_path}")
+        else:
+            try:
+                winreg.DeleteValue(key, app_name)
+                log_debug("SYSTEM", "Removed Windows startup registry key")
+            except FileNotFoundError:
+                pass
+        winreg.CloseKey(key)
+        return True
+    except Exception as e:
+        log_debug("SYSTEM", f"Error updating Windows autostart registry: {e}")
+        return False
 
 def is_autostart_registry_enabled() -> bool:
-    return is_autostart_enabled("StreamerCalyx")
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_QUERY_VALUE
+        )
+        try:
+            val, _ = winreg.QueryValueEx(key, "StreamerCalyx")
+        except FileNotFoundError:
+            val, _ = winreg.QueryValueEx(key, "HotKeyOverlayAlert")
+        winreg.CloseKey(key)
+        return bool(val)
+    except Exception:
+        return False
 
 class HotkeySignaler(QObject):
     trigger = pyqtSignal(int)
@@ -611,6 +670,7 @@ class RedBorderOverlay(QMainWindow):
         self.primary_hotkey_enabled = False
         self.start_on_boot = False
         self.auto_launch_broadcast_app = False
+        self.broadcast_app_exe = ""
         self.clip_vault_dir = ""
         self.streamer_mode = False
         self.content_creator_mode = False
@@ -639,6 +699,8 @@ class RedBorderOverlay(QMainWindow):
         self.launch_checklist = []
         self.launch_start_chrono = True
         self.launch_start_trivia = True
+        self.launch_required_scene = ""
+        self.launch_plugin_actions = {}
 
         # v4.0.0-beta.2 Role Profile, Creator Socials & Personal Discord Going-Live Webhook
         from discord_webhook import DEFAULT_GO_LIVE_TEMPLATE, deobfuscate_webhook_url
@@ -682,6 +744,7 @@ class RedBorderOverlay(QMainWindow):
                     self.primary_hotkey_enabled = d.get("primary_hotkey_enabled", False)
                     self.start_on_boot = d.get("start_on_boot", False)
                     self.auto_launch_broadcast_app = bool(d.get("auto_launch_broadcast_app", False))
+                    self.broadcast_app_exe = str(d.get("broadcast_app_exe", "") or "").strip()
                     self.clip_vault_dir = str(d.get("clip_vault_dir", "") or "").strip()
                     if not self.clip_vault_dir:
                         ac_cfg = d.get("auto_clip_settings") or {}
@@ -702,6 +765,9 @@ class RedBorderOverlay(QMainWindow):
                     self.launch_checklist = d.get("launch_checklist", [])
                     self.launch_start_chrono = d.get("launch_start_chrono", True)
                     self.launch_start_trivia = d.get("launch_start_trivia", True)
+                    self.launch_required_scene = str(d.get("launch_required_scene", "") or "").strip()
+                    raw_lpa = d.get("launch_plugin_actions", {})
+                    self.launch_plugin_actions = dict(raw_lpa) if isinstance(raw_lpa, dict) else {}
                     set_debug_mode(self.debug_mode)
 
                     self.twitch_channel = d.get("twitch_channel", "")
@@ -813,6 +879,7 @@ class RedBorderOverlay(QMainWindow):
             "primary_hotkey_enabled": self.primary_hotkey_enabled,
             "start_on_boot": self.start_on_boot,
             "auto_launch_broadcast_app": getattr(self, "auto_launch_broadcast_app", False),
+            "broadcast_app_exe": getattr(self, "broadcast_app_exe", ""),
             "clip_vault_dir": getattr(self, "clip_vault_dir", ""),
             "streamer_mode": self.streamer_mode,
             "content_creator_mode": getattr(self, "content_creator_mode", False),
@@ -838,6 +905,8 @@ class RedBorderOverlay(QMainWindow):
             "launch_checklist": getattr(self, "launch_checklist", []),
             "launch_start_chrono": getattr(self, "launch_start_chrono", True),
             "launch_start_trivia": getattr(self, "launch_start_trivia", True),
+            "launch_required_scene": getattr(self, "launch_required_scene", ""),
+            "launch_plugin_actions": dict(getattr(self, "launch_plugin_actions", {}) or {}),
             "role_profile": getattr(self, "role_profile", "streamer"),
             "director_subrole": getattr(self, "director_subrole", "p2p"),
             "unlocked_tab_overrides": list(getattr(self, "unlocked_tab_overrides", []) or []),
@@ -964,7 +1033,6 @@ class RedBorderOverlay(QMainWindow):
         # 2. StreamlabsClient watchdog & transport
         try:
             from streamlabs_client import get_streamlabs_client
-            from director_tab import resolve_director_api_key
             slobs = get_streamlabs_client()
             if slobs:
                 if role == "director" and sub == "chat_mod":
@@ -986,7 +1054,7 @@ class RedBorderOverlay(QMainWindow):
                             mode=cfg_mode,
                             host=str(ds.get("remote_host", "127.0.0.1") or "127.0.0.1"),
                             port=r_port,
-                            token=resolve_director_api_key(ds),
+                            token=str(ds.get("api_key", "") or ""),
                         )
                     if hasattr(slobs, "resume_watchdog"):
                         slobs.resume_watchdog()
@@ -1174,7 +1242,7 @@ class RedBorderOverlay(QMainWindow):
             if not os.path.exists(DEBUG_LOG_FILE):
                 with open(DEBUG_LOG_FILE, "w", encoding="utf-8") as f:
                     f.write(f"=== Streamer Calyx Debug Log ({get_full_version_string()}) ===\n")
-            open_path_in_os(DEBUG_LOG_FILE)
+            os.startfile(DEBUG_LOG_FILE)
             log_debug("SYSTEM", "Opened debug.txt in default viewer")
         except Exception as e:
             print(f"Error opening debug log: {e}")
@@ -1187,7 +1255,7 @@ class RedBorderOverlay(QMainWindow):
                 if not os.path.exists(p):
                     with open(p, "w", encoding="utf-8") as f:
                         f.write("=== Streamer Calyx Crash Log ===\nNo crashes recorded.\n")
-                open_path_in_os(p)
+                os.startfile(p)
                 log_debug("SYSTEM", "Opened crash_log.txt in default viewer")
         except Exception as e:
             print(f"Error opening crash log: {e}")
@@ -1962,7 +2030,7 @@ if __name__ == '__main__':
     # Initialize and display loading splash screen immediately
     from splash_screen import LoadingSplashScreen, get_resource_path
     splash_img = get_resource_path("splash-image.png")
-    splash = LoadingSplashScreen(splash_img, min_duration_sec=5.0)
+    splash = LoadingSplashScreen(splash_img, min_duration_sec=1.5)
     splash.show()
     splash.set_status("Starting up...", 10)
     app.processEvents()

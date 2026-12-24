@@ -3,11 +3,11 @@ import sys
 from PyQt6.QtWidgets import QApplication, QToolTip, QWidget
 from PyQt6.QtGui import QPalette, QColor, QPixmap, QPainter, QPen, QPainterPath
 from PyQt6.QtCore import Qt
-from platform_utils import get_app_data_dir, detect_linux_theme, is_linux
 
 def get_checkmark_icon_path() -> str:
     """Returns absolute path with forward slashes to the checkmark icon, creating it if needed."""
-    target_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
+    app_data = os.environ.get("APPDATA", "")
+    target_dir = os.path.join(app_data, "StreamerCalyx") if app_data else os.path.dirname(__file__)
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception:
@@ -34,7 +34,8 @@ def get_checkmark_icon_path() -> str:
 
 def get_dropdown_arrow_path(theme: str = "dark", disabled: bool = False) -> str:
     """Returns absolute path with forward slashes to the dropdown chevron icon, creating it if needed."""
-    target_dir = get_app_data_dir("StreamerCalyx", migrate_legacy=False)
+    app_data = os.environ.get("APPDATA", "")
+    target_dir = os.path.join(app_data, "StreamerCalyx") if app_data else os.path.dirname(__file__)
     try:
         os.makedirs(target_dir, exist_ok=True)
     except Exception:
@@ -84,7 +85,7 @@ def detect_system_theme() -> str:
         except Exception:
             pass
 
-    # 2. Check Windows Registry or Linux Desktop (GNOME/KDE) fallback
+    # 2. Check Windows Registry fallback
     if sys.platform == "win32":
         try:
             import winreg
@@ -97,8 +98,6 @@ def detect_system_theme() -> str:
             return "light" if val == 1 else "dark"
         except Exception:
             pass
-    elif is_linux():
-        return detect_linux_theme()
 
     return "dark"
 
@@ -775,34 +774,34 @@ def get_tooltip_stylesheet(theme: str) -> str:
         "QMessageBox QTextEdit { background-color: #0e0e10; color: #efeff1; border: 1px solid #2d2d30; }"
     )
 
-def apply_theme_to_window(window: QWidget, preference: str = "system") -> str:
+def apply_theme_to_window(window: QWidget, preference: str = "system", force: bool = False) -> str:
     """
     Applies the appropriate theme to the specified window and the global application.
     Returns the resolved effective theme ('dark' or 'light').
     """
     effective = get_effective_theme(preference)
+
+    app = QApplication.instance()
+    app_changed = bool(app and (force or getattr(app, "_calyx_applied_theme", None) != effective))
+    win_changed = bool(window and (force or getattr(window, "_calyx_applied_theme", None) != effective))
+
+    if not app_changed and not win_changed:
+        return effective
+
     palette = get_theme_palette(effective)
     stylesheet = get_theme_stylesheet(effective)
 
-    app = QApplication.instance()
-    if app:
+    if app_changed:
         app.setPalette(palette)
         app.setStyleSheet(get_tooltip_stylesheet(effective))
-    QToolTip.setPalette(palette)
+        app._calyx_applied_theme = effective
+        QToolTip.setPalette(palette)
 
-    if window:
+    if win_changed:
         window.setPalette(palette)
         window.setStyleSheet(stylesheet)
-        if hasattr(window, "tabs") and window.tabs and hasattr(window.tabs, "setStyleSheet"):
-            try:
-                window.tabs.setStyleSheet(stylesheet)
-            except Exception:
-                pass
-        if hasattr(window, "stacked_pages") and window.stacked_pages:
-            window.stacked_pages.setStyleSheet(stylesheet)
-        if hasattr(window, "sidebar_widget") and window.sidebar_widget:
-            window.sidebar_widget.setStyleSheet(stylesheet)
-        
+        window._calyx_applied_theme = effective
+
         # Apply Windows 10/11 title bar dark mode
         try:
             hwnd = window.winId()
