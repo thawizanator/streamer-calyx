@@ -1517,6 +1517,8 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                 ltab = StreamLaunchTab(sw)
                 try:
                     self.assertEqual(ltab._find_broadcast_app_executable(), fake_exe)
+                    ov.broadcast_app_exe = ""
+                    ltab._find_broadcast_app_executable()
                 finally:
                     ltab.deleteLater()
 
