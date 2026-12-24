@@ -198,8 +198,8 @@ class PluginsTab(QWidget):
         cat_hdr.addWidget(self.btn_refresh_cat)
         self.catalog_lay.addLayout(cat_hdr)
 
-        self.tbl_catalog = QTableWidget(0, 8)
-        self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Cert", "Action"])
+        self.tbl_catalog = QTableWidget(0, 9)
+        self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Type", "Location", "Rating", "Author", "Date", "Version", "Cert", "Action"])
         self.tbl_catalog.setAlternatingRowColors(True)
         self.tbl_catalog.setShowGrid(True)
         self.tbl_catalog.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -216,6 +216,7 @@ class PluginsTab(QWidget):
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
         self.catalog_lay.addWidget(self.tbl_catalog)
 
         lay.addWidget(self.grp_catalog)
@@ -322,6 +323,18 @@ class PluginsTab(QWidget):
             )
             top.addWidget(badge)
 
+            r_avg = p.get("rating_avg")
+            r_cnt = int(p.get("rating_count", 0) or 0)
+            if r_avg is not None:
+                lbl_rate = QLabel(f"⭐ {float(r_avg):.2f} ({r_cnt})")
+                lbl_rate.setStyleSheet("font-size: 11px; color: #facc15; font-weight: bold; border: none;")
+                top.addWidget(lbl_rate)
+
+            btn_rate = QPushButton("⭐ Rate")
+            btn_rate.setToolTip("Submit an in-app rating for this plugin.")
+            btn_rate.clicked.connect(lambda _=False, item=p: self._on_rate_plugin(item))
+            top.addWidget(btn_rate)
+
             btn_open = QPushButton("Open")
             btn_open.setEnabled(p["enabled"] and p["loaded"])
             btn_open.clicked.connect(lambda _=False, pid=p["id"]: self._open_plugin_page(pid))
@@ -376,6 +389,10 @@ class PluginsTab(QWidget):
             type_item = QTableWidgetItem(type_label)
             loc_label = str(entry.get("location") or entry.get("source") or "GitHub")
             loc_item = QTableWidgetItem(loc_label)
+            r_avg = entry.get("rating_avg")
+            r_cnt = int(entry.get("rating_count", 0) or 0)
+            rating_item = QTableWidgetItem(f"⭐ {float(r_avg):.2f} ({r_cnt})" if r_avg is not None else "—")
+            rating_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             author_item = QTableWidgetItem(str(entry.get("author", "Streamer Calyx")))
             date_item = QTableWidgetItem(str(entry.get("date", "—")))
             ver_item = QTableWidgetItem(f"v{entry.get('version', '1.0.0')}")
@@ -387,16 +404,17 @@ class PluginsTab(QWidget):
             self.tbl_catalog.setItem(row, 0, name_item)
             self.tbl_catalog.setItem(row, 1, type_item)
             self.tbl_catalog.setItem(row, 2, loc_item)
-            self.tbl_catalog.setItem(row, 3, author_item)
-            self.tbl_catalog.setItem(row, 4, date_item)
-            self.tbl_catalog.setItem(row, 5, ver_item)
-            self.tbl_catalog.setItem(row, 6, cert_item)
+            self.tbl_catalog.setItem(row, 3, rating_item)
+            self.tbl_catalog.setItem(row, 4, author_item)
+            self.tbl_catalog.setItem(row, 5, date_item)
+            self.tbl_catalog.setItem(row, 6, ver_item)
+            self.tbl_catalog.setItem(row, 7, cert_item)
 
             if entry.get("installed"):
                 lbl_inst = QLabel(" ✅ Installed ")
                 lbl_inst.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 lbl_inst.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px;")
-                self.tbl_catalog.setCellWidget(row, 7, lbl_inst)
+                self.tbl_catalog.setCellWidget(row, 8, lbl_inst)
             else:
                 btn_dl = QPushButton("☁️ Install")
                 btn_dl.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 3px 10px; border-radius: 4px;")
@@ -404,11 +422,69 @@ class PluginsTab(QWidget):
                     btn_dl.setEnabled(False)
                     btn_dl.setText("⏳ Downloading...")
                 btn_dl.clicked.connect(lambda _=False, item=entry, b=btn_dl: self._on_download_core(item, b))
-                self.tbl_catalog.setCellWidget(row, 7, btn_dl)
+                self.tbl_catalog.setCellWidget(row, 8, btn_dl)
 
             self.tbl_catalog.setRowHeight(row, 30)
 
         self.tbl_catalog.setSortingEnabled(True)
+
+    def _on_rate_plugin(self, plugin_info: Dict[str, Any]):
+        pid = plugin_info.get("id", "")
+        pname = plugin_info.get("name", pid)
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"⭐ Rate {pname}")
+        dlg.setMinimumWidth(380)
+        dlay = QVBoxLayout(dlg)
+
+        dlay.addWidget(QLabel(f"<b>Rate {pname}</b> (1 to 5 stars):"))
+        combo_stars = QComboBox()
+        for stars in (5, 4, 3, 2, 1):
+            combo_stars.addItem("⭐" * stars + f" ({stars}/5)", stars)
+        dlay.addWidget(combo_stars)
+
+        txt_review = QLineEdit()
+        txt_review.setPlaceholderText("Optional short review...")
+        txt_review.setMaxLength(280)
+        dlay.addWidget(txt_review)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_sub = QPushButton("Submit Rating")
+        btn_sub.setStyleSheet("background-color: #7c3aed; color: white; font-weight: bold; padding: 5px 12px; border-radius: 4px;")
+        btn_sub.clicked.connect(dlg.accept)
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_sub)
+        dlay.addLayout(btns)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        stars_val = int(combo_stars.currentData() or 5)
+        review_val = txt_review.text().strip()
+        ok, res = self.manager.submit_plugin_rating(pid, stars_val, review_val)
+        if ok:
+            notice = str(res.get("notice") or "").strip()
+            if res.get("can_rerate") is False:
+                msg = notice or (
+                    "Thank you for your rating! Anonymous ratings are one-time only. "
+                    "Sign in / link a Calyx account if you want to update or re-rate this plugin later."
+                )
+            else:
+                msg = notice or "Your rating has been saved and updated!"
+            QMessageBox.information(self, "Rating Submitted", msg)
+        else:
+            if res.get("already_rated"):
+                msg = str(
+                    res.get("notice")
+                    or res.get("message")
+                    or res.get("error")
+                    or "You have already rated this plugin once anonymously. Sign in / link a Calyx account to update your rating."
+                )
+                QMessageBox.information(self, "Already Rated (Anonymous)", msg)
+            else:
+                QMessageBox.warning(self, "Rating Failed", str(res.get("error") or "Could not submit rating."))
 
     def _on_download_core(self, entry: Dict[str, Any], btn: QPushButton):
         pid = entry["id"]

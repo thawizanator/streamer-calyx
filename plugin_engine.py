@@ -75,7 +75,40 @@ PERMISSION_DESCRIPTIONS: Dict[str, str] = {
 }
 
 CORE_PLUGIN_BASE_URL = "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins"
-WEBSITE_PLUGIN_CATALOG_URL = "https://calyx.twd-development.com/api/plugins/catalog.json"
+CALYX_WEBSITE_BASE_URL = "https://calyx.twd-development.com"
+WEBSITE_PLUGIN_CATALOG_URL = f"{CALYX_WEBSITE_BASE_URL}/api/plugins/catalog.json"
+PLUGIN_RATING_ID_ALIASES = {
+    "calyx.multichat": "calyx.multi_stream_chat",
+    "calyx.backstage_chat": "calyx.encrypted_chat",
+}
+
+
+def get_machine_fingerprint() -> str:
+    """Returns a 64-char lowercase hex SHA-256 hash of a salted OS machine ID (no raw hardware ID or PII)."""
+    raw_id = ""
+    if sys.platform == "win32":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as key:
+                val, _ = winreg.QueryValueEx(key, "MachineGuid")
+                raw_id = str(val or "").strip()
+        except Exception:
+            raw_id = ""
+    if not raw_id:
+        for p in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            try:
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        raw_id = f.read().strip()
+                    if raw_id:
+                        break
+            except Exception:
+                pass
+    if not raw_id:
+        import uuid
+        raw_id = str(uuid.getnode())
+    salted = f"calyx-desktop-rating-v1:{raw_id}".encode("utf-8")
+    return hashlib.sha256(salted).hexdigest().lower()
 
 CORE_PLUGIN_CATALOG: List[Dict[str, Any]] = [
     {
@@ -688,6 +721,7 @@ class PluginManager(QObject):
         self._launch_actions: List[Dict[str, Any]] = []
         self._launch_abort_reason: Optional[str] = None
         self._errors: Dict[str, str] = {}
+        self._ratings_map: Dict[str, Dict[str, Any]] = {}
         self._settings_window: Any = None
         self._remote_catalog: List[Dict[str, Any]] = [dict(e) for e in CORE_PLUGIN_CATALOG]
 
@@ -1015,6 +1049,7 @@ class PluginManager(QObject):
         out = []
         for pid, info in self._registry.items():
             m = info["manifest"]
+            rinfo = self._get_rating_for_plugin(pid)
             out.append({
                 "id": pid,
                 "name": m.get("name", pid),
@@ -1029,15 +1064,42 @@ class PluginManager(QObject):
                 "enabled": info["enabled"],
                 "loaded": info["instance"] is not None,
                 "error": self._errors.get(pid, ""),
+                "rating_avg": rinfo.get("rating_avg"),
+                "rating_count": rinfo.get("rating_count", 0),
             })
         return out
 
+    def get_website_base_url(self) -> str:
+        env_base = os.environ.get("CALYX_WEBSITE_BASE_URL", "").strip()
+        if env_base:
+            return env_base.rstrip("/")
+        ov_base = str(getattr(self.overlay, "calyx_website_base_url", "") if self.overlay else "" or "").strip()
+        if ov_base:
+            return ov_base.rstrip("/")
+        return CALYX_WEBSITE_BASE_URL.rstrip("/")
+
+    def _get_rating_for_plugin(self, plugin_id: str, entry: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        for key in (plugin_id, PLUGIN_RATING_ID_ALIASES.get(plugin_id, "")):
+            if key and key in self._ratings_map:
+                r = self._ratings_map[key]
+                return {
+                    "rating_avg": r.get("rating_avg"),
+                    "rating_count": int(r.get("rating_count", 0) or 0),
+                }
+        if entry and entry.get("rating_avg") is not None:
+            return {
+                "rating_avg": entry.get("rating_avg"),
+                "rating_count": int(entry.get("rating_count", 0) or 0),
+            }
+        return {"rating_avg": None, "rating_count": 0}
+
     def refresh_core_catalog_async(self):
-        """Fetches the latest plugins/catalog.json from GitHub and the Calyx Website catalog in a background thread."""
+        """Fetches the latest plugins/catalog.json from GitHub, certified Calyx Website catalog, and ratings.json."""
         import threading
         import urllib.request
 
         def _fetch():
+            base_url = self.get_website_base_url()
             github_urls = [
                 "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/catalog.json",
                 "https://raw.githubusercontent.com/thawizanator/streamer-calyx/main/plugins/catalog.json",
@@ -1068,7 +1130,7 @@ class PluginManager(QObject):
                         "location": str(entry.get("location") or "GitHub"),
                     }
 
-            website_url = os.environ.get("CALYX_WEBSITE_CATALOG_URL", WEBSITE_PLUGIN_CATALOG_URL).strip()
+            website_url = os.environ.get("CALYX_WEBSITE_CATALOG_URL", f"{base_url}/api/plugins/catalog.json").strip()
             if website_url:
                 try:
                     req = urllib.request.Request(website_url, headers={"User-Agent": "StreamerCalyx-Catalog/1.0"})
@@ -1078,7 +1140,7 @@ class PluginManager(QObject):
                     if isinstance(wlist, list):
                         for entry in wlist:
                             if isinstance(entry, dict) and entry.get("id"):
-                                if not bool(entry.get("certified", False)):
+                                if entry.get("certified") is not True:
                                     continue
                                 pid = entry["id"]
                                 if pid not in merged_by_id:
@@ -1091,27 +1153,103 @@ class PluginManager(QObject):
                 except Exception:
                     pass
 
+            ratings_url = os.environ.get("CALYX_WEBSITE_RATINGS_URL", f"{base_url}/api/plugins/ratings.json").strip()
+            if ratings_url:
+                try:
+                    req = urllib.request.Request(ratings_url, headers={"User-Agent": "StreamerCalyx-Catalog/1.0"})
+                    with urllib.request.urlopen(req, timeout=8) as resp:
+                        rdata = json.loads(resp.read().decode("utf-8"))
+                    rmap = rdata.get("ratings", {}) if isinstance(rdata, dict) else {}
+                    if isinstance(rmap, dict):
+                        self._ratings_map = dict(rmap)
+                except Exception:
+                    pass
+
             if merged_by_id:
                 self._remote_catalog = list(merged_by_id.values())
                 self.catalog_updated.emit()
+                self.plugins_changed.emit()
 
         threading.Thread(target=_fetch, daemon=True).start()
 
     def list_core_catalog(self) -> List[Dict[str, Any]]:
-        """Returns official downloadable plugins (GitHub & Calyx Website) with install status."""
+        """Returns official downloadable plugins (GitHub & Calyx Website) with install status & ratings."""
         out = []
         for entry in self._remote_catalog:
             pid = entry["id"]
             installed_info = self._registry.get(pid)
+            rinfo = self._get_rating_for_plugin(pid, entry)
             out.append({
                 **entry,
                 "core": bool(entry.get("core", True)),
                 "location": str(entry.get("location") or entry.get("source") or "GitHub"),
+                "rating_avg": rinfo.get("rating_avg"),
+                "rating_count": rinfo.get("rating_count", 0),
                 "installed": installed_info is not None,
                 "enabled": bool(installed_info["enabled"]) if installed_info else False,
                 "loaded": bool(installed_info and installed_info["instance"] is not None),
             })
         return out
+
+    def submit_plugin_rating(
+        self,
+        plugin_uid: str,
+        rating: int,
+        review_text: str = "",
+        session_token: str = "",
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """Submits an in-app plugin rating (1-5) to POST /api/plugins/rate."""
+        import urllib.error
+        import urllib.request
+
+        rate_url = os.environ.get("CALYX_WEBSITE_RATE_URL", f"{self.get_website_base_url()}/api/plugins/rate").strip()
+        tok = str(session_token or getattr(self.overlay, "calyx_session_token", "") or "").strip()
+        headers = {
+            "Content-Type": "application/json",
+            "X-Calyx-Client": "desktop-app",
+            "User-Agent": "StreamerCalyx-Desktop/1.0",
+        }
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+
+        payload = {
+            "plugin_uid": str(plugin_uid).strip(),
+            "rating": max(1, min(5, int(rating))),
+            "review_text": str(review_text or "").strip(),
+            "fingerprint": get_machine_fingerprint(),
+        }
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(rate_url, data=body, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict):
+                r_avg = data.get("rating_avg")
+                r_cnt = data.get("rating_count")
+                if r_avg is not None:
+                    self._ratings_map[plugin_uid] = {
+                        "rating_avg": r_avg,
+                        "rating_count": int(r_cnt or 0),
+                    }
+                    for e in self._remote_catalog:
+                        if e.get("id") == plugin_uid:
+                            e["rating_avg"] = r_avg
+                            e["rating_count"] = int(r_cnt or 0)
+                    self.catalog_updated.emit()
+                    self.plugins_changed.emit()
+                return True, data
+            return True, {}
+        except urllib.error.HTTPError as he:
+            try:
+                err_data = json.loads(he.read().decode("utf-8"))
+            except Exception:
+                err_data = {"error": f"HTTP {he.code}: {he.reason}"}
+            if not isinstance(err_data, dict):
+                err_data = {"error": str(err_data)}
+            err_data.setdefault("status_code", he.code)
+            return False, err_data
+        except Exception as e:
+            return False, {"error": str(e)}
 
     def download_core_plugin_archive(self, plugin_id: str, dest_path: str) -> Tuple[bool, str]:
         """Downloads a core .calyxplugin package from GitHub and verifies its SHA-256 manifest."""

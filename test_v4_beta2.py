@@ -1308,9 +1308,9 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                 tab = PluginsTab(sw, pm)
                 try:
                     self.assertEqual(tab.grp_catalog.title(), "☁️ Official Plugins")
-                    self.assertEqual(tab.tbl_catalog.columnCount(), 8)
-                    headers = [tab.tbl_catalog.horizontalHeaderItem(i).text() for i in range(8)]
-                    self.assertEqual(headers, ["Plugin Name", "Type", "Location", "Author", "Date", "Version", "Cert", "Action"])
+                    self.assertEqual(tab.tbl_catalog.columnCount(), 9)
+                    headers = [tab.tbl_catalog.horizontalHeaderItem(i).text() for i in range(9)]
+                    self.assertEqual(headers, ["Plugin Name", "Type", "Location", "Rating", "Author", "Date", "Version", "Cert", "Action"])
                     self.assertGreaterEqual(tab.tbl_catalog.columnWidth(0), 180)
                     tab.refresh_catalog()
                     self.assertEqual(tab.tbl_catalog.rowCount(), 2)
@@ -1530,6 +1530,99 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
                 self.assertTrue(hasattr(wiz, "btn_capture_slobs_profile"))
             finally:
                 wiz.deleteLater()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_plugin_ratings_overlay_and_submission(self):
+        import tempfile
+        import shutil
+        import json as _json
+        import threading as _th
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from plugin_engine import PluginManager, get_machine_fingerprint
+
+        fp = get_machine_fingerprint()
+        self.assertEqual(len(fp), 64)
+        self.assertEqual(fp, fp.lower())
+
+        tmp = tempfile.mkdtemp(prefix="calyx_ratings_")
+        try:
+            ov = _DummyOverlay()
+            pm = PluginManager(overlay=ov, plugins_dir=tmp)
+            received_reqs = []
+
+            class _RateHandler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path.endswith("/ratings.json"):
+                        body = _json.dumps({
+                            "ratings": {
+                                "calyx.ending_credits": {"rating_avg": 4.8, "rating_count": 7},
+                            }
+                        }).encode("utf-8")
+                    else:
+                        body = _json.dumps({"plugins": []}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def do_POST(self):
+                    ln = int(self.headers.get("Content-Length", "0"))
+                    data = _json.loads(self.rfile.read(ln).decode("utf-8"))
+                    received_reqs.append((dict(self.headers), data))
+                    if len(received_reqs) == 1:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(_json.dumps({
+                            "rating_avg": 4.9,
+                            "rating_count": 8,
+                            "can_rerate": False,
+                            "notice": "Anonymous ratings are one-time only.",
+                        }).encode("utf-8"))
+                    else:
+                        self.send_response(409)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(_json.dumps({
+                            "already_rated": True,
+                            "notice": "Already rated anonymously.",
+                        }).encode("utf-8"))
+
+                def log_message(self, *args):
+                    pass
+
+            srv = HTTPServer(("127.0.0.1", 0), _RateHandler)
+            port = srv.server_address[1]
+            t = _th.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with patch.dict(os.environ, {"CALYX_WEBSITE_BASE_URL": base}):
+                    # 1. Submit anonymous rating -> 200 OK
+                    ok1, res1 = pm.submit_plugin_rating("calyx.ending_credits", 5, "Great!")
+                    self.assertTrue(ok1)
+                    self.assertEqual(res1["rating_avg"], 4.9)
+                    self.assertEqual(res1["can_rerate"], False)
+                    hdrs1, body1 = received_reqs[0]
+                    self.assertEqual(hdrs1.get("X-Calyx-Client"), "desktop-app")
+                    self.assertEqual(body1["fingerprint"], fp)
+                    self.assertEqual(body1["rating"], 5)
+
+                    # Verify immediate overlay onto catalog entry
+                    cat = {e["id"]: e for e in pm.list_core_catalog()}
+                    self.assertEqual(cat["calyx.ending_credits"]["rating_avg"], 4.9)
+                    self.assertEqual(cat["calyx.ending_credits"]["rating_count"], 8)
+
+                    # 2. Repeat anonymous rating -> 409 Conflict
+                    ok2, res2 = pm.submit_plugin_rating("calyx.ending_credits", 4, "", session_token="tok_xyz")
+                    self.assertFalse(ok2)
+                    self.assertTrue(res2.get("already_rated"))
+                    hdrs2, _ = received_reqs[1]
+                    self.assertEqual(hdrs2.get("Authorization"), "Bearer tok_xyz")
+            finally:
+                srv.shutdown()
+                srv.server_close()
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
