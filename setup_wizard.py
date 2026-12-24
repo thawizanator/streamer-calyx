@@ -1412,8 +1412,8 @@ class SetupWizardDialog(QDialog):
             self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #eab308;")
             return
         try:
-            import subprocess
-            subprocess.Popen([exe], cwd=os.path.dirname(exe))
+            from stream_launch_tab import launch_detached_broadcast_app
+            launch_detached_broadcast_app(exe)
             self.lbl_slobs_res.setText("🟡 Launching streaming software... wait a few seconds, then click Capture.")
             self.lbl_slobs_res.setStyleSheet("font-size: 11px; color: #eab308;")
         except Exception as e:

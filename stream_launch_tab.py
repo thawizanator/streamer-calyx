@@ -13,6 +13,51 @@ from streamlabs_client import get_streamlabs_client
 from deorbit_engine import IFTTT_TRIGGERS, IFTTT_ACTIONS
 from debug_logger import log_debug
 
+def launch_detached_broadcast_app(exe_path: str):
+    """Launches OBS/SLOBS completely detached from Calyx so Calyx restarts/updates never kill the stream."""
+    import subprocess
+    clean_env = os.environ.copy()
+    for k in ("_MEIPASS2", "PYTHONPATH", "PYTHONHOME"):
+        clean_env.pop(k, None)
+    cwd = os.path.dirname(exe_path) or None
+    if sys.platform == "win32":
+        detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        new_grp = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        try:
+            return subprocess.Popen(
+                [exe_path],
+                cwd=cwd,
+                env=clean_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=detached | new_grp | breakaway,
+            )
+        except OSError:
+            return subprocess.Popen(
+                [exe_path],
+                cwd=cwd,
+                env=clean_env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                creationflags=detached | new_grp,
+            )
+    return subprocess.Popen(
+        [exe_path],
+        cwd=cwd,
+        env=clean_env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        start_new_session=True,
+    )
+
+
 DEFAULT_CHECKLIST = [
     "Hydration prepared & water bottle filled",
     "OBS / Streamlabs Desktop running in Admin mode",
@@ -982,9 +1027,8 @@ class StreamLaunchTab(QWidget):
         """Launches OBS/SLOBS if not running yet and polls until RPC is connected and ready."""
         if exe_path and not self._is_broadcast_process_running():
             try:
-                import subprocess
-                subprocess.Popen([exe_path], cwd=os.path.dirname(exe_path) or None)
-                log_debug("LAUNCHPAD", f"Launched broadcast app: {exe_path}")
+                launch_detached_broadcast_app(exe_path)
+                log_debug("LAUNCHPAD", f"Launched broadcast app (detached): {exe_path}")
             except Exception as e:
                 QMessageBox.warning(self, "Launch Failed", f"Could not start broadcast software:\n{e}")
                 return

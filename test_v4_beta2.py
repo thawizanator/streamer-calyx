@@ -1626,6 +1626,24 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_broadcast_app_launched_detached_and_installer_no_tree_kill(self):
+        from stream_launch_tab import launch_detached_broadcast_app
+
+        with patch("subprocess.Popen") as mock_popen:
+            launch_detached_broadcast_app(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe")
+            mock_popen.assert_called_once()
+            kwargs = mock_popen.call_args.kwargs
+            self.assertTrue(kwargs.get("close_fds"))
+            if os.name == "nt":
+                flags = kwargs.get("creationflags", 0)
+                self.assertTrue(flags & 0x00000008)  # DETACHED_PROCESS
+                self.assertTrue(flags & 0x00000200)  # CREATE_NEW_PROCESS_GROUP
+
+        nsi_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "installer", "StreamerCalyx_Installer.nsi")
+        with open(nsi_path, "r", encoding="utf-8") as f:
+            nsi = f.read()
+        self.assertNotIn('taskkill.exe" /F /T /IM', nsi)
+
 
 if __name__ == "__main__":
     unittest.main()

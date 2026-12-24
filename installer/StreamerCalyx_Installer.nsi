@@ -127,7 +127,7 @@ Function ${UN_PREFIX}CheckAndCloseRunningApp
     Pop $1
     ${${STRSTR_CMD}} $2 $1 "${PRODUCT_EXE}"
     ${If} $2 != ""
-        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM "${PRODUCT_EXE}"'
+        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM "${PRODUCT_EXE}"'
         Pop $0
         Sleep 600
     ${EndIf}
@@ -137,7 +137,7 @@ Function ${UN_PREFIX}CheckAndCloseRunningApp
     Pop $1
     ${${STRSTR_CMD}} $2 $1 "${LEGACY_EXE}"
     ${If} $2 != ""
-        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM "${LEGACY_EXE}"'
+        nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM "${LEGACY_EXE}"'
         Pop $0
         Sleep 600
     ${EndIf}
