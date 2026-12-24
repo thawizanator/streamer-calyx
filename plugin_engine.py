@@ -1212,8 +1212,9 @@ class PluginManager(QObject):
         if tok:
             headers["Authorization"] = f"Bearer {tok}"
 
+        api_uid = PLUGIN_RATING_ID_ALIASES.get(str(plugin_uid).strip(), str(plugin_uid).strip())
         payload = {
-            "plugin_uid": str(plugin_uid).strip(),
+            "plugin_uid": api_uid,
             "rating": max(1, min(5, int(rating))),
             "review_text": str(review_text or "").strip(),
             "fingerprint": get_machine_fingerprint(),
