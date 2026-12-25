@@ -20,7 +20,6 @@ from PyQt6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -304,10 +303,12 @@ class PluginsTab(QWidget):
 
         for p in self.manager.list_plugins():
             card = QFrame()
-            card.setStyleSheet("QFrame { border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 6px; }")
+            card.setObjectName("pluginCard")
+            card.setStyleSheet("#pluginCard { border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; }")
+            card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             c_lay = QVBoxLayout(card)
-            c_lay.setContentsMargins(8, 6, 8, 6)
-            c_lay.setSpacing(4)
+            c_lay.setContentsMargins(10, 8, 10, 10)
+            c_lay.setSpacing(6)
 
             top = QHBoxLayout()
             chk = QCheckBox(f"{p['icon']} {p['name']}  v{p['version']}")
@@ -349,13 +350,14 @@ class PluginsTab(QWidget):
 
             desc = QLabel(f"{p['description']}  <i>(by {p['author']} • {p['category']})</i>")
             desc.setWordWrap(True)
-            desc.setStyleSheet("font-size: 11px; opacity: 0.85; border: none;")
+            desc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
+            desc.setStyleSheet("font-size: 11px; opacity: 0.85; border: none; padding: 0px;")
             c_lay.addWidget(desc)
 
             if p.get("error"):
                 err_lbl = QLabel(f"⚠️ Isolated Error: {p['error'].splitlines()[0]}")
                 err_lbl.setWordWrap(True)
-                err_lbl.setStyleSheet("font-size: 10px; color: #f87171; border: none;")
+                err_lbl.setStyleSheet("font-size: 10px; color: #f87171; border: none; padding: 0px;")
                 c_lay.addWidget(err_lbl)
 
             self.list_lay.addWidget(card)
