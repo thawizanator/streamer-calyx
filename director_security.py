@@ -1,9 +1,37 @@
 import hmac
 import hashlib
+import math
+import re
 import secrets
 import time
 from typing import Optional, Tuple, List, Dict, Any
 from debug_logger import log_debug
+
+MAX_PAYLOAD_BYTES = 65536
+_SAS_EMOJIS = (
+    "🔒", "🛡️", "🔑", "🚀", "🎧", "🎮", "🎬", "⚡",
+    "🌟", "🎯", "🔥", "🧩", "🛰️", "🎙️", "📡", "🟢",
+)
+
+
+def extract_dtls_fingerprint(sdp: str) -> str:
+    """Extracts the normalized DTLS a=fingerprint attribute from an SDP string."""
+    if not isinstance(sdp, str):
+        return ""
+    m = re.search(r"(?im)^a=fingerprint:\s*([^\r\n]+)", sdp)
+    return m.group(1).strip().lower() if m else ""
+
+
+def compute_dtls_sas(sdp_a: str, sdp_b: str) -> str:
+    """Computes a short 4-emoji + 4-hex verification SAS derived from both peers' DTLS fingerprints."""
+    fp_a = extract_dtls_fingerprint(sdp_a)
+    fp_b = extract_dtls_fingerprint(sdp_b)
+    if not fp_a and not fp_b:
+        return ""
+    ordered = "|".join(sorted([fp_a, fp_b])).encode("utf-8")
+    digest = hashlib.sha256(ordered).digest()
+    emojis = "".join(_SAS_EMOJIS[digest[i] % len(_SAS_EMOJIS)] for i in range(4))
+    return f"{emojis} ({digest[4:6].hex().upper()})"
 
 class PasskeyManager:
     """
@@ -34,12 +62,103 @@ class PasskeyManager:
         return hashlib.sha256(data).hexdigest()
 
     @staticmethod
+    def generate_numeric_passkey() -> Tuple[str, str, str]:
+        """
+        Generates an 11-digit formatted pairing passkey (XXX-XXXX-XXXX) strictly
+        using Python's CSPRNG (`secrets.randbelow`), never `random`.
+        Returns: (raw_passkey, salt, sha256_hash)
+        """
+        p1 = "".join(str(secrets.randbelow(10)) for _ in range(3))
+        p2 = "".join(str(secrets.randbelow(10)) for _ in range(4))
+        p3 = "".join(str(secrets.randbelow(10)) for _ in range(4))
+        raw_passkey = f"{p1}-{p2}-{p3}"
+        salt = secrets.token_hex(16)
+        hash_val = PasskeyManager.hash_passkey(raw_passkey, salt)
+        return raw_passkey, salt, hash_val
+
+    @staticmethod
     def verify_passkey(provided_key: str, salt: str, expected_hash: str) -> bool:
         """Constant-time verification of a provided passkey against stored hash."""
         if not provided_key or not salt or not expected_hash:
             return False
         computed = PasskeyManager.hash_passkey(provided_key, salt)
         return hmac.compare_digest(computed, expected_hash)
+
+
+class PasskeyGuard:
+    """
+    Anti-brute-force, lockout, and TTL guard for pairing passkeys.
+    Enforces per-source rate limiting, automatic passkey burn after N failed
+    attempts, short TTL expiration, and constant-time comparison.
+    """
+
+    def __init__(
+        self,
+        expected_hash: str,
+        salt: str,
+        max_attempts_per_minute: int = 5,
+        max_strikes: int = 5,
+        ttl_seconds: float = 600.0,
+        created_at: Optional[float] = None,
+    ):
+        self._expected_hash = expected_hash
+        self._salt = salt
+        self.max_attempts_per_minute = max(1, int(max_attempts_per_minute))
+        self.max_strikes = max(1, int(max_strikes))
+        self.ttl_seconds = float(ttl_seconds)
+        self.created_at = float(time.time() if created_at is None else created_at)
+        self.burned = False
+        self.failed_attempts = 0
+        self._attempts_by_source: Dict[str, List[float]] = {}
+
+    def is_expired(self, now: Optional[float] = None) -> bool:
+        t = time.time() if now is None else float(now)
+        return (t - self.created_at) >= self.ttl_seconds
+
+    def invalidate(self) -> None:
+        """Immediately burns the passkey and wipes salt/hash from memory."""
+        self.burned = True
+        self._expected_hash = ""
+        self._salt = ""
+
+    def validate_attempt(
+        self,
+        source_id: str,
+        provided_key: str,
+        now: Optional[float] = None,
+    ) -> Tuple[bool, int, str]:
+        """
+        Validates a passkey pairing attempt with rate-limiting, strike burn, and TTL.
+        Returns: (ok, http_like_status_code, reason)
+        """
+        t = time.time() if now is None else float(now)
+        src = str(source_id or "unknown").strip()
+
+        if self.burned or not self._expected_hash or not self._salt:
+            return False, 403, "Passkey has been invalidated or burned"
+
+        if self.is_expired(t):
+            self.invalidate()
+            return False, 410, "Passkey has expired"
+
+        # Per-IP / per-source sliding-window rate limit (attempts per 60s)
+        recent = [ts for ts in self._attempts_by_source.get(src, []) if t - ts < 60.0]
+        if len(recent) >= self.max_attempts_per_minute:
+            self._attempts_by_source[src] = recent
+            return False, 429, "Rate limit exceeded (max attempts per minute)"
+        recent.append(t)
+        self._attempts_by_source[src] = recent
+
+        if PasskeyManager.verify_passkey(provided_key, self._salt, self._expected_hash):
+            return True, 200, "Passkey valid"
+
+        self.failed_attempts += 1
+        if self.failed_attempts >= self.max_strikes:
+            self.invalidate()
+            log_debug("BOUNCER", f"Passkey burned after {self.failed_attempts} failed attempts")
+            return False, 403, "Passkey invalidated after too many failed attempts"
+
+        return False, 401, "Invalid passkey"
 
 
 class BouncerValidator:
@@ -57,6 +176,15 @@ class BouncerValidator:
         self.active_audio_whitelist: List[str] = []
         self.user_permissions: Dict[str, dict] = user_permissions or {}
         self._peer_usernames: Dict[str, str] = {}
+        self._peer_session_modes: Dict[str, str] = {}
+
+    def set_peer_session_mode(self, peer_id: str, mode: str) -> None:
+        """Sets per-peer session permission mode ('VIEW_ONLY' or 'CONTROL_GRANTED')."""
+        norm = str(mode or "CONTROL_GRANTED").strip().upper()
+        self._peer_session_modes[peer_id] = "VIEW_ONLY" if norm == "VIEW_ONLY" else "CONTROL_GRANTED"
+
+    def get_peer_session_mode(self, peer_id: str) -> str:
+        return self._peer_session_modes.get(peer_id, "CONTROL_GRANTED")
 
     def _lookup_user_perm(self, username: str) -> dict:
         """Case-insensitive and '@'-stripped lookup for a user's permissions dict."""
@@ -76,6 +204,7 @@ class BouncerValidator:
     def unregister_peer(self, peer_id: str):
         """Removes a peer association upon disconnect."""
         self._peer_usernames.pop(peer_id, None)
+        self._peer_session_modes.pop(peer_id, None)
 
     def set_user_permissions(self, permissions_dict: Dict[str, dict]):
         """Updates the dictionary of user-specific granular permissions."""
@@ -192,7 +321,14 @@ class BouncerValidator:
 
         # REQUEST_STATE, PING, and STOP_ALL require no target
         if action in {"REQUEST_STATE", "PING", "STOP_ALL"}:
+            if action == "STOP_ALL" and self.get_peer_session_mode(peer_id) == "VIEW_ONLY":
+                return False, "Permission denied: session is VIEW_ONLY", None
             return True, "Valid", {"action": action}
+
+        # Host-side session permission gate (VIEW_ONLY blocks all mutating opcodes)
+        if self.get_peer_session_mode(peer_id) == "VIEW_ONLY":
+            log_debug("BOUNCER", f"Blocked opcode '{action}' from VIEW_ONLY peer {peer_id}")
+            return False, f"Permission denied: session is VIEW_ONLY ({action} blocked)", None
 
         if action == "PEER_CHAT":
             packet = str(payload.get("packet", ""))[:4096]
@@ -325,7 +461,12 @@ class BouncerValidator:
                     return False, f"Permission denied: user @{username} cannot adjust volume for '{clean_target}'", None
 
             try:
-                volume = float(payload.get("volume", 1.0))
+                raw_vol = payload.get("volume", 1.0)
+                if isinstance(raw_vol, bool):
+                    return False, "Volume must be a numeric value between 0.0 and 1.0", None
+                volume = float(raw_vol)
+                if not math.isfinite(volume):
+                    return False, "Volume must be a finite numeric value", None
                 volume = max(0.0, min(1.0, volume))  # Clamp strictly to 0.0 - 1.0
             except (ValueError, TypeError):
                 return False, "Volume must be a numeric value between 0.0 and 1.0", None

@@ -10,8 +10,13 @@ from typing import Optional, Dict, Any, List
 from PyQt6.QtCore import QThread, pyqtSignal, QObject
 from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, RTCIceServer
 from debug_logger import log_debug
+from director_security import compute_dtls_sas, extract_dtls_fingerprint
 
 import ssl
+
+ALLOWED_DATACHANNEL_LABELS = frozenset({"stream-director"})
+MAX_DATACHANNEL_MESSAGE_BYTES = 65536
+MAX_DATACHANNEL_MSGS_PER_SEC = 60
 
 STUN_SERVERS = [
     "stun:stun.l.google.com:19302",
@@ -32,17 +37,10 @@ COMMON_HEADERS = {
 
 def open_resilient(req: urllib.request.Request, timeout: int = 10):
     """
-    Executes urllib request with standard verification, falling back to an unverified
-    SSL context on any Windows root CA or third-party antivirus SSL interception error.
+    Executes urllib request with strict TLS certificate verification.
+    Never downgrades to an unverified SSL context (prevents MitM SDP/DTLS fingerprint swaps).
     """
-    try:
-        return urllib.request.urlopen(req, timeout=timeout)
-    except Exception as e:
-        err = str(e).lower()
-        if any(k in err for k in ["ssl", "certificate", "verify failed", "cert", "handshake"]):
-            unverified_ctx = ssl._create_unverified_context()
-            return urllib.request.urlopen(req, timeout=timeout, context=unverified_ctx)
-        raise e
+    return urllib.request.urlopen(req, timeout=timeout)
 
 def derive_signaling_room(channel_name: str, passkey: str) -> str:
     """Derives a one-way deterministic room identifier for ephemeral signaling."""
@@ -65,15 +63,28 @@ class WebRTCManager(QThread):
     command_received = pyqtSignal(str, dict)          # (peer_id, payload)
     state_received = pyqtSignal(dict)                 # (state_payload)
     peer_chat_received = pyqtSignal(str, dict)        # (peer_id, {sender, packet})
+    pending_approval_received = pyqtSignal(str, str)  # (client_id, sas_code)
     error_occurred = pyqtSignal(str)
 
-    def __init__(self, role: str, channel_name: str, passkey: str, twitch_user: str = "", twitch_token: str = "", parent: Optional[QObject] = None):
+    def __init__(
+        self,
+        role: str,
+        channel_name: str,
+        passkey: str,
+        twitch_user: str = "",
+        twitch_token: str = "",
+        parent: Optional[QObject] = None,
+        require_host_approval: bool = False,
+        passkey_guard=None,
+    ):
         super().__init__(parent)
         self.role = role.lower().strip()  # "host" or "client"
         self.channel_name = channel_name.strip()
         self.passkey = passkey.strip()
         self.twitch_user = twitch_user.strip()
         self.twitch_token = twitch_token.strip()
+        self.require_host_approval = bool(require_host_approval)
+        self.passkey_guard = passkey_guard
 
         self.instance_id = str(uuid.uuid4())[:8]
         self.room_id = derive_signaling_room(self.channel_name, self.passkey)
@@ -81,6 +92,9 @@ class WebRTCManager(QThread):
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
         self._peers: Dict[str, dict] = {}
+        self._pending_offers: Dict[str, dict] = {}
+        self._peer_msg_times: Dict[str, List[float]] = {}
+        self._revoked_peers = set()
         self._client_channel = None
         self._client_pc: Optional[RTCPeerConnection] = None
         self._signaling_active = True
@@ -280,6 +294,40 @@ class WebRTCManager(QThread):
                 await asyncio.sleep(1.0)
 
     async def _handle_client_offer(self, client_id: str, sdp_dict: dict):
+        if not isinstance(sdp_dict, dict) or not isinstance(sdp_dict.get("sdp"), str) or sdp_dict.get("type") != "offer":
+            log_debug("WEBRTC", f"Rejected malformed OFFER from {client_id}")
+            return
+
+        if self.require_host_approval:
+            # Zero-leakage pre-approval gate: do NOT create RTCPeerConnection, gather ICE,
+            # or send SDP ANSWER until the Host explicitly approves this offer.
+            guest_fp = extract_dtls_fingerprint(sdp_dict["sdp"])
+            sas = compute_dtls_sas(sdp_dict["sdp"], "")
+            self._pending_offers[client_id] = {
+                "sdp": dict(sdp_dict),
+                "guest_fingerprint": guest_fp,
+                "sas": sas,
+                "received_at": time.time(),
+            }
+            log_debug("WEBRTC", f"Queued OFFER from {client_id} awaiting explicit Host approval (SAS: {sas or 'N/A'})")
+            self.pending_approval_received.emit(client_id, sas)
+            return
+
+        await self._accept_client_offer(client_id, sdp_dict)
+
+    async def approve_pending_offer(self, client_id: str) -> bool:
+        """Explicitly approves a queued Guest offer and initiates ICE/SDP answer."""
+        pending = self._pending_offers.pop(client_id, None)
+        if not pending:
+            return False
+        await self._accept_client_offer(client_id, pending["sdp"])
+        return True
+
+    def reject_pending_offer(self, client_id: str) -> bool:
+        """Drops a queued Guest offer without leaking any ICE candidates or Host IP."""
+        return self._pending_offers.pop(client_id, None) is not None
+
+    async def _accept_client_offer(self, client_id: str, sdp_dict: dict):
         if client_id in self._peers:
             old_info = self._peers.pop(client_id, None)
             if old_info:
@@ -299,21 +347,51 @@ class WebRTCManager(QThread):
             "channel": None,
             "user": "",
             "auth": False,
+            "revoked": False,
             "last_seen": time.time()
         }
+        self._revoked_peers.discard(client_id)
 
         @pc.on("datachannel")
         def on_datachannel(channel):
-            log_debug("WEBRTC", f"Host DataChannel opened with client {client_id}")
-            self._peers[client_id]["channel"] = channel
+            label = getattr(channel, "label", "")
+            if label not in ALLOWED_DATACHANNEL_LABELS:
+                log_debug("WEBRTC", f"Rejected unauthorized DataChannel '{label}' from {client_id}; closing immediately.")
+                try:
+                    channel.close()
+                except Exception:
+                    pass
+                return
+
+            log_debug("WEBRTC", f"Host DataChannel '{label}' opened with client {client_id}")
+            if client_id in self._peers:
+                self._peers[client_id]["channel"] = channel
 
             @channel.on("message")
             def on_message(message):
                 try:
+                    if client_id in self._revoked_peers or self._peers.get(client_id, {}).get("revoked", False):
+                        return
+                    if not isinstance(message, str):
+                        log_debug("WEBRTC", f"Dropped non-text DataChannel payload ({type(message).__name__}) from {client_id}")
+                        return
+                    if len(message.encode("utf-8", errors="ignore")) > MAX_DATACHANNEL_MESSAGE_BYTES:
+                        log_debug("WEBRTC", f"Dropped oversized DataChannel payload from {client_id}")
+                        return
+                    now = time.time()
+                    times = [t for t in self._peer_msg_times.get(client_id, []) if now - t < 1.0]
+                    if len(times) >= MAX_DATACHANNEL_MSGS_PER_SEC:
+                        self._peer_msg_times[client_id] = times
+                        return
+                    times.append(now)
+                    self._peer_msg_times[client_id] = times
+
                     payload = json.loads(message)
+                    if not isinstance(payload, dict):
+                        return
+                    self._handle_incoming_host_message(client_id, channel, payload)
                 except Exception:
                     return
-                self._handle_incoming_host_message(client_id, channel, payload)
 
             @channel.on("close")
             def on_close():
@@ -461,8 +539,12 @@ class WebRTCManager(QThread):
 
     def disconnect_peer(self, client_id: str):
         """Terminates connection to a specific peer."""
+        self._revoked_peers.add(client_id)
         info = self._peers.pop(client_id, None)
+        self._peer_msg_times.pop(client_id, None)
         if info:
+            info["auth"] = False
+            info["revoked"] = True
             ch = info.get("channel")
             if ch:
                 try: ch.close()
@@ -471,6 +553,38 @@ class WebRTCManager(QThread):
             if pc and self._loop and self._loop.is_running():
                 asyncio.run_coroutine_threadsafe(pc.close(), self._loop)
             self.peer_disconnected.emit(client_id)
+
+    async def revoke_peer(self, client_id: str) -> None:
+        """Synchronously revokes auth, closes DataChannel, and awaits pc.close()."""
+        self._revoked_peers.add(client_id)
+        self._pending_offers.pop(client_id, None)
+        self._peer_msg_times.pop(client_id, None)
+        info = self._peers.pop(client_id, None)
+        if info:
+            info["auth"] = False
+            info["revoked"] = True
+            ch = info.get("channel")
+            if ch:
+                try:
+                    ch.close()
+                except Exception:
+                    pass
+            pc = info.get("pc")
+            if pc:
+                try:
+                    await pc.close()
+                except Exception:
+                    pass
+            self.peer_disconnected.emit(client_id)
+
+    async def revoke_session(self) -> None:
+        """Hard session teardown: revokes all peers, closes PCs, and wipes passkey in memory."""
+        self.passkey = ""
+        if self.passkey_guard and hasattr(self.passkey_guard, "invalidate"):
+            self.passkey_guard.invalidate()
+        self._pending_offers.clear()
+        for cid in list(self._peers.keys()):
+            await self.revoke_peer(cid)
 
     # =========================================================================
     # CLIENT (REMOTE DIRECTOR PC) LOOP
