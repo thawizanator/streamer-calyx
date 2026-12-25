@@ -744,25 +744,61 @@ class StreamlabsClient(QObject):
         return False
 
     def shutdown_broadcast_app(self) -> bool:
-        """Gracefully closes Streamlabs Desktop or OBS Studio."""
+        """Gracefully closes Streamlabs Desktop or OBS Studio using native Win32 WM_CLOSE (no taskkill subprocess)."""
         try:
-            import subprocess
             import sys as _sys
             if _sys.platform == "win32":
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                subprocess.Popen(
-                    [
-                        "taskkill",
-                        "/IM", "Streamlabs Desktop.exe",
-                        "/IM", "Streamlabs OBS.exe",
-                        "/IM", "obs64.exe",
-                        "/IM", "obs32.exe",
-                    ],
-                    creationflags=flags,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                import ctypes
+                from ctypes import wintypes
+
+                TH32CS_SNAPPROCESS = 0x00000002
+                WM_CLOSE = 0x0010
+                targets = {"streamlabs desktop.exe", "streamlabs obs.exe", "obs64.exe", "obs32.exe"}
+
+                class PROCESSENTRY32W(ctypes.Structure):
+                    _fields_ = [
+                        ("dwSize", wintypes.DWORD),
+                        ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.POINTER(wintypes.ULONG)),
+                        ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", wintypes.LONG),
+                        ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", wintypes.WCHAR * 260),
+                    ]
+
+                kernel32 = ctypes.windll.kernel32
+                user32 = ctypes.windll.user32
+                target_pids = set()
+                snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+                if snap not in (-1, 0, wintypes.HANDLE(-1).value):
+                    try:
+                        entry = PROCESSENTRY32W()
+                        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                        if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+                            while True:
+                                if str(entry.szExeFile).lower() in targets:
+                                    target_pids.add(int(entry.th32ProcessID))
+                                if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                                    break
+                    finally:
+                        kernel32.CloseHandle(snap)
+
+                if target_pids:
+                    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+                    def _enum_cb(hwnd, _lparam):
+                        pid = wintypes.DWORD(0)
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        if int(pid.value) in target_pids:
+                            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                        return True
+
+                    user32.EnumWindows(WNDENUMPROC(_enum_cb), 0)
             else:
+                import subprocess
                 subprocess.Popen(
                     ["pkill", "-f", "obs|Streamlabs"],
                     stdout=subprocess.DEVNULL,

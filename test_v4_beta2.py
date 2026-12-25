@@ -1644,6 +1644,16 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
             nsi = f.read()
         self.assertNotIn('taskkill.exe" /F /T /IM', nsi)
 
+        # Verify AV-heuristic cleanup: no apply_update.cmd, no tasklist/taskkill subprocesses
+        repo = os.path.dirname(os.path.abspath(__file__))
+        for fname, forbidden in (
+            ("updater.py", "apply_update.cmd"),
+            ("stream_launch_tab.py", '"tasklist"'),
+            ("streamlabs_client.py", '"taskkill"'),
+        ):
+            with open(os.path.join(repo, fname), "r", encoding="utf-8") as f:
+                self.assertNotIn(forbidden, f.read())
+
 
 if __name__ == "__main__":
     unittest.main()

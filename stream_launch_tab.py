@@ -1007,18 +1007,45 @@ class StreamLaunchTab(QWidget):
         return ""
 
     def _is_broadcast_process_running(self) -> bool:
-        """Checks if Streamlabs Desktop or OBS Studio process is currently running."""
+        """Checks if Streamlabs Desktop or OBS Studio process is currently running using native Win32 Toolhelp32."""
         if sys.platform == "win32":
             try:
-                import subprocess
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                out = subprocess.check_output(
-                    ["tasklist", "/NH"],
-                    creationflags=flags,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                ).lower()
-                return any(n in out for n in ("streamlabs desktop.exe", "streamlabs obs.exe", "obs64.exe", "obs32.exe"))
+                import ctypes
+                from ctypes import wintypes
+
+                TH32CS_SNAPPROCESS = 0x00000002
+                targets = {"streamlabs desktop.exe", "streamlabs obs.exe", "obs64.exe", "obs32.exe"}
+
+                class PROCESSENTRY32W(ctypes.Structure):
+                    _fields_ = [
+                        ("dwSize", wintypes.DWORD),
+                        ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD),
+                        ("th32DefaultHeapID", ctypes.POINTER(wintypes.ULONG)),
+                        ("th32ModuleID", wintypes.DWORD),
+                        ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD),
+                        ("pcPriClassBase", wintypes.LONG),
+                        ("dwFlags", wintypes.DWORD),
+                        ("szExeFile", wintypes.WCHAR * 260),
+                    ]
+
+                kernel32 = ctypes.windll.kernel32
+                snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+                if snap in (-1, 0, wintypes.HANDLE(-1).value):
+                    return False
+                try:
+                    entry = PROCESSENTRY32W()
+                    entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+                    if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+                        while True:
+                            if str(entry.szExeFile).lower() in targets:
+                                return True
+                            if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                                break
+                finally:
+                    kernel32.CloseHandle(snap)
+                return False
             except Exception:
                 return False
         return False

@@ -305,28 +305,8 @@ def apply_update_and_restart(downloaded_exe, current_exe=None):
         except Exception as e:
             return False, f"Failed to launch update installer: {e}"
 
-    # Standalone binary swap via standard batch helper (avoids hidden PowerShell bypass heuristics)
     if sys.platform == "win32":
-        batch_path = os.path.join(os.path.dirname(downloaded_exe), "apply_update.cmd")
-        work_dir = os.path.dirname(current_exe)
-        script_content = (
-            "@echo off\r\n"
-            "timeout /t 2 /nobreak >nul\r\n"
-            f'move /y "{downloaded_exe}" "{current_exe}" >nul 2>&1\r\n'
-            f'if exist "{current_exe}" start "" /d "{work_dir}" "{current_exe}"\r\n'
-            'del "%~f0" >nul 2>&1\r\n'
-        )
-        with open(batch_path, "w", encoding="utf-8") as f:
-            f.write(script_content)
-        subprocess.Popen(
-            ["cmd.exe", "/c", batch_path],
-            env=clean_env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        return True, "Update scheduled"
+        return False, "Unsupported Windows update package (expected signed StreamerCalyx_Setup.exe installer)."
 
     # Linux / POSIX replacement
     try:
