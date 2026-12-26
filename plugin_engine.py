@@ -505,6 +505,24 @@ class CalyxAPI:
             deorbit_callback=deorbit_callback,
         )
 
+    def register_deorbit_action(
+        self,
+        action_id: str,
+        label: str,
+        callback: Callable[[], Any],
+        tooltip: str = "",
+        default_enabled: bool = True,
+    ) -> bool:
+        """Registers a checkbox action on the Stream Launchpad De-Orbit checklist."""
+        return self._manager.register_deorbit_action(
+            self.plugin_id,
+            action_id=action_id,
+            label=label,
+            callback=callback,
+            tooltip=tooltip,
+            default_enabled=default_enabled,
+        )
+
     def unregister_launch_action(self, action_id: Optional[str] = None) -> None:
         self._manager.unregister_launch_action(self.plugin_id, action_id)
 
@@ -1632,6 +1650,8 @@ class PluginManager(QObject):
         tooltip: str = "",
         default_enabled: bool = True,
         deorbit_callback: Optional[Callable[[], Any]] = None,
+        deorbit_label: str = "",
+        launch_visible: bool = True,
     ) -> bool:
         aid = str(action_id or "").strip()
         lbl = str(label or "").strip()
@@ -1649,13 +1669,38 @@ class PluginManager(QObject):
             "plugin_name": plugin_name,
             "action_id": aid,
             "label": lbl,
+            "deorbit_label": str(deorbit_label or lbl),
             "tooltip": str(tooltip or ""),
             "default_enabled": bool(default_enabled),
+            "launch_visible": bool(launch_visible),
             "callback": callback,
             "deorbit_callback": deorbit_callback if callable(deorbit_callback) else None,
         })
         self.launch_actions_changed.emit()
         return True
+
+    def register_deorbit_action(
+        self,
+        plugin_id: str,
+        action_id: str,
+        label: str,
+        callback: Callable[[], Any],
+        tooltip: str = "",
+        default_enabled: bool = True,
+    ) -> bool:
+        if not callable(callback):
+            return False
+        return self.register_launch_action(
+            plugin_id=plugin_id,
+            action_id=action_id,
+            label=label,
+            callback=lambda: True,
+            tooltip=tooltip,
+            default_enabled=default_enabled,
+            deorbit_callback=callback,
+            deorbit_label=label,
+            launch_visible=False,
+        )
 
     def unregister_launch_action(self, plugin_id: str, action_id: Optional[str] = None) -> None:
         before = len(self._launch_actions)

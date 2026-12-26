@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -538,17 +539,33 @@ class StreamLaunchTab(QWidget):
         row_de_cfg.addWidget(self.spin_deorbit_sec)
         lay_de.addLayout(row_de_cfg)
 
-        row_de_chks = QHBoxLayout()
+        de_opt_label = QLabel("<b>De-Orbit Actions Checklist</b> (checked items run when De-Orbit is triggered):")
+        de_opt_label.setStyleSheet("font-size: 11px; color: #c4b5fd; margin-top: 2px;")
+        lay_de.addWidget(de_opt_label)
+
+        grid_de_chks = QHBoxLayout()
+        col_de_left = QVBoxLayout()
+        col_de_left.setSpacing(4)
+        col_de_right = QVBoxLayout()
+        col_de_right.setSpacing(4)
+
         self.chk_deorbit_mute = QCheckBox("Mute Mics")
         self.chk_deorbit_cycler = QCheckBox("Start Credits / Cycler")
         self.chk_deorbit_stop = QCheckBox("Stop Stream at 0s")
         self.chk_deorbit_close_slobs = QCheckBox("Close OBS / SLOBS at 0s")
-        row_de_chks.addWidget(self.chk_deorbit_mute)
-        row_de_chks.addWidget(self.chk_deorbit_cycler)
-        row_de_chks.addWidget(self.chk_deorbit_stop)
-        row_de_chks.addWidget(self.chk_deorbit_close_slobs)
-        row_de_chks.addStretch()
-        lay_de.addLayout(row_de_chks)
+        col_de_left.addWidget(self.chk_deorbit_mute)
+        col_de_left.addWidget(self.chk_deorbit_cycler)
+        col_de_right.addWidget(self.chk_deorbit_stop)
+        col_de_right.addWidget(self.chk_deorbit_close_slobs)
+        grid_de_chks.addLayout(col_de_left, 1)
+        grid_de_chks.addLayout(col_de_right, 1)
+        lay_de.addLayout(grid_de_chks)
+
+        self._plugin_deorbit_checks = {}
+        self.plugin_deorbit_layout = QVBoxLayout()
+        self.plugin_deorbit_layout.setContentsMargins(0, 2, 0, 0)
+        self.plugin_deorbit_layout.setSpacing(4)
+        lay_de.addLayout(self.plugin_deorbit_layout)
 
         row_de_chat = QHBoxLayout()
         row_de_chat.addWidget(QLabel("Farewell Chat:"))
@@ -738,15 +755,13 @@ class StreamLaunchTab(QWidget):
                 if hasattr(self.slobs_client, "get_streaming_status"):
                     slobs_status = self.slobs_client.get_streaming_status()
                     if slobs_status in ["offline", "ended"] and self._is_live:
-                        import time as _t
-                        if slobs_status == "ended" or _t.time() >= getattr(self, "_launch_grace_until", 0.0):
+                        if slobs_status == "ended" or time.time() >= getattr(self, "_launch_grace_until", 0.0):
                             log_debug("LAUNCHPAD", "Watchdog detected SLOBS stream offline. Auto-resetting Go for Launch to Standby.")
                             self.reset_to_standby(stop_timers=True)
                     elif slobs_status == "live":
                         self._launch_grace_until = 0.0
                         if not self._is_live:
-                            import time as _t
-                            if _t.time() >= getattr(self, "_standby_grace_until", 0.0):
+                            if time.time() >= getattr(self, "_standby_grace_until", 0.0):
                                 log_debug("LAUNCHPAD", "Watchdog detected active SLOBS broadcast. Auto-updating Go for Launch to Active.")
                                 self._start_launch_automation_tools()
                                 self._set_live_state(True)
@@ -1183,13 +1198,19 @@ class StreamLaunchTab(QWidget):
                 self.reset_to_standby(stop_timers=True)
 
     def _rebuild_plugin_launch_actions(self):
-        if not hasattr(self, "plugin_launch_layout"):
-            return
-        while self.plugin_launch_layout.count() > 0:
-            item = self.plugin_launch_layout.takeAt(0)
-            if item and item.widget():
-                item.widget().deleteLater()
-        self._plugin_launch_checks.clear()
+        if hasattr(self, "plugin_launch_layout"):
+            while self.plugin_launch_layout.count() > 0:
+                item = self.plugin_launch_layout.takeAt(0)
+                if item and item.widget():
+                    item.widget().deleteLater()
+            self._plugin_launch_checks.clear()
+
+        if hasattr(self, "plugin_deorbit_layout"):
+            while self.plugin_deorbit_layout.count() > 0:
+                item = self.plugin_deorbit_layout.takeAt(0)
+                if item and item.widget():
+                    item.widget().deleteLater()
+            self._plugin_deorbit_checks.clear()
 
         pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
         if not pm or not hasattr(pm, "get_launch_actions"):
@@ -1197,17 +1218,43 @@ class StreamLaunchTab(QWidget):
         saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
         if not isinstance(saved, dict):
             saved = {}
+        saved_de = getattr(self.overlay, "deorbit_plugin_actions", {}) if self.overlay else {}
+        if not isinstance(saved_de, dict):
+            saved_de = {}
 
         for act in pm.get_launch_actions():
             key = act["key"]
-            chk = QCheckBox(act["label"])
-            chk.setStyleSheet("font-size: 11px; color: #efeff1;")
-            if act.get("tooltip"):
-                chk.setToolTip(act["tooltip"])
-            chk.setChecked(bool(saved.get(key, act.get("default_enabled", True))))
-            chk.toggled.connect(lambda checked, k=key: self._on_plugin_launch_option_toggled(k, checked))
-            self.plugin_launch_layout.addWidget(chk)
-            self._plugin_launch_checks[key] = chk
+            if hasattr(self, "plugin_launch_layout") and act.get("launch_visible", True):
+                chk = QCheckBox(act["label"])
+                chk.setStyleSheet("font-size: 11px; color: #efeff1;")
+                if act.get("tooltip"):
+                    chk.setToolTip(act["tooltip"])
+                chk.setChecked(bool(saved.get(key, act.get("default_enabled", True))))
+                chk.toggled.connect(lambda checked, k=key: self._on_plugin_launch_option_toggled(k, checked))
+                self.plugin_launch_layout.addWidget(chk)
+                self._plugin_launch_checks[key] = chk
+
+            if hasattr(self, "plugin_deorbit_layout") and callable(act.get("deorbit_callback")):
+                d_label = act.get("deorbit_label") or act["label"]
+                dchk = QCheckBox(f"🧩 {d_label}")
+                dchk.setStyleSheet("font-size: 11px; color: #efeff1;")
+                if act.get("tooltip"):
+                    dchk.setToolTip(act["tooltip"])
+                dchk.setChecked(bool(saved_de.get(key, act.get("default_enabled", True))))
+                dchk.toggled.connect(lambda checked, k=key: self._on_plugin_deorbit_option_toggled(k, checked))
+                self.plugin_deorbit_layout.addWidget(dchk)
+                self._plugin_deorbit_checks[key] = dchk
+
+    def _on_plugin_deorbit_option_toggled(self, key: str, checked: bool):
+        if self.overlay:
+            dpa = getattr(self.overlay, "deorbit_plugin_actions", None)
+            if not isinstance(dpa, dict):
+                dpa = {}
+                self.overlay.deorbit_plugin_actions = dpa
+            dpa[key] = bool(checked)
+            if hasattr(self.overlay, "save_settings"):
+                self.overlay.save_settings()
+        log_debug("LAUNCHPAD", f"Plugin de-orbit option '{key}' -> {bool(checked)}")
 
     def _on_plugin_launch_option_toggled(self, key: str, checked: bool):
         if self.overlay:
@@ -1232,6 +1279,8 @@ class StreamLaunchTab(QWidget):
             return True, ""
         saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
         for act in pm.get_launch_actions():
+            if not act.get("launch_visible", True):
+                continue
             key = act["key"]
             chk = self._plugin_launch_checks.get(key) if hasattr(self, "_plugin_launch_checks") else None
             is_enabled = chk.isChecked() if chk is not None else bool(saved.get(key, act.get("default_enabled", True)))
@@ -1292,10 +1341,9 @@ class StreamLaunchTab(QWidget):
 
     def _execute_launch_sequence(self):
         # Trigger Launch!
-        import time as _t
         self._executing_launch = True
         try:
-            self._launch_grace_until = _t.time() + 15.0
+            self._launch_grace_until = time.time() + 15.0
             log_debug("LAUNCHPAD", "Master 'GO FOR LAUNCH' triggered by user.")
 
             # 0. Run checked Plugin Launchpad Actions first (so plugins can abort before going live)
@@ -1465,16 +1513,19 @@ class StreamLaunchTab(QWidget):
             """)
 
     def _run_plugin_deorbit_actions(self):
+        if getattr(self, "_plugin_deorbit_actions_ran", False):
+            return
         pm = getattr(self.overlay, "plugin_manager", None) if self.overlay else None
         if not pm or not hasattr(pm, "get_launch_actions") or not hasattr(pm, "execute_deorbit_action"):
             return
-        saved = getattr(self.overlay, "launch_plugin_actions", {}) if self.overlay else {}
+        self._plugin_deorbit_actions_ran = True
+        saved_de = getattr(self.overlay, "deorbit_plugin_actions", {}) if self.overlay else {}
         for act in pm.get_launch_actions():
             if not callable(act.get("deorbit_callback")):
                 continue
             key = act["key"]
-            chk = self._plugin_launch_checks.get(key) if hasattr(self, "_plugin_launch_checks") else None
-            is_enabled = chk.isChecked() if chk is not None else bool(saved.get(key, act.get("default_enabled", True)))
+            chk = self._plugin_deorbit_checks.get(key) if hasattr(self, "_plugin_deorbit_checks") else None
+            is_enabled = chk.isChecked() if chk is not None else bool(saved_de.get(key, act.get("default_enabled", True)))
             if not is_enabled:
                 continue
             ok, err = pm.execute_deorbit_action(act["plugin_id"], act["action_id"])
@@ -1483,8 +1534,7 @@ class StreamLaunchTab(QWidget):
 
     def reset_to_standby(self, stop_timers: bool = True):
         """Public method to return Launchpad to Standby mode, resetting button appearance and timers."""
-        import time as _t
-        self._standby_grace_until = _t.time() + 10.0
+        self._standby_grace_until = time.time() + 10.0
         self._plugin_launch_actions_ran = False
         if stop_timers:
             self._run_plugin_deorbit_actions()
@@ -1496,14 +1546,14 @@ class StreamLaunchTab(QWidget):
         log_debug("LAUNCHPAD", f"Received SLOBS streaming status event: '{status}'")
         if status in ["offline", "ended"]:
             if self._is_live:
-                import time as _t
-                if status == "ended" or _t.time() >= getattr(self, "_launch_grace_until", 0.0):
+                if status == "ended" or time.time() >= getattr(self, "_launch_grace_until", 0.0):
                     log_debug("LAUNCHPAD", "Stream broadcast ended in Streamlabs Desktop. Auto-resetting Launchpad to Standby.")
                     self.reset_to_standby(stop_timers=True)
                     if hasattr(self.overlay, "show_hud_toast"):
                         self.overlay.show_hud_toast("⏹️ Stream broadcast ended in Streamlabs. Launchpad returned to Standby.", False)
         elif status == "live":
             self._launch_grace_until = 0.0
+            self._plugin_deorbit_actions_ran = False
             if not self._is_live:
                 log_debug("LAUNCHPAD", "Stream broadcast detected LIVE in Streamlabs Desktop. Updating Launchpad state.")
                 self._start_launch_automation_tools()
@@ -1554,6 +1604,8 @@ class StreamLaunchTab(QWidget):
             return
         if de.is_active:
             return
+        self._plugin_deorbit_actions_ran = False
+        self._run_plugin_deorbit_actions()
         de.start_deorbit()
 
     def _on_abort_deorbit_clicked(self):
