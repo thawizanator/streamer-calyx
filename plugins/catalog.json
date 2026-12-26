@@ -2,11 +2,11 @@
   {
     "id": "calyx.ending_credits",
     "name": "Ending Credits",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "author": "Streamer Calyx",
     "date": "2026-12-25",
     "signed": true,
-    "description": "Customizable movie-style rolling credits scroller & OBS Browser Source HTML exporter with linked-platform variable insertion (Twitch subs/followers, YouTube, Kick, StreamElements, Streamlabs).",
+    "description": "Customizable movie-style rolling credits scroller & OBS Browser Source HTML exporter with linked-platform variable insertion (Twitch subs/followers, YouTube, Kick, StreamElements, Streamlabs) and Launchpad De-Orbit auto-refresh.",
     "category": "OVERLAY & DISPLAY",
     "icon": "🎬",
     "permissions": [
