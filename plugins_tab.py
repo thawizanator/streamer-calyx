@@ -305,14 +305,18 @@ class PluginsTab(QWidget):
             card = QFrame()
             card.setObjectName("pluginCard")
             card.setStyleSheet("#pluginCard { border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; }")
+            card.setMinimumWidth(0)
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             c_lay = QVBoxLayout(card)
             c_lay.setContentsMargins(10, 8, 10, 10)
             c_lay.setSpacing(6)
 
             top = QHBoxLayout()
+            top.setSpacing(8)
             chk = QCheckBox(f"{p['icon']} {p['name']}  v{p['version']}")
             chk.setChecked(p["enabled"])
+            chk.setMinimumWidth(0)
+            chk.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
             chk.setStyleSheet("font-weight: bold;")
             chk.toggled.connect(lambda val, pid=p["id"]: self.manager.set_plugin_enabled(pid, val))
             top.addWidget(chk, 1)
@@ -328,13 +332,25 @@ class PluginsTab(QWidget):
             r_cnt = int(p.get("rating_count", 0) or 0)
             if r_avg is not None:
                 lbl_rate = QLabel(f"⭐ {float(r_avg):.2f} ({r_cnt})")
-                lbl_rate.setStyleSheet("font-size: 11px; color: #facc15; font-weight: bold; border: none;")
+                lbl_rate.setStyleSheet("font-size: 11px; color: #facc15; font-weight: bold; border: none; padding: 0px;")
                 top.addWidget(lbl_rate)
+
+            c_lay.addLayout(top)
+
+            desc = QLabel(f"{p['description']}  <i>(by {p['author']} • {p['category']})</i>")
+            desc.setWordWrap(True)
+            desc.setMinimumWidth(0)
+            desc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            desc.setStyleSheet("font-size: 11px; opacity: 0.85; border: none; padding: 0px;")
+            c_lay.addWidget(desc)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(6)
 
             btn_rate = QPushButton("⭐ Rate")
             btn_rate.setToolTip("Submit an in-app rating for this plugin.")
             btn_rate.clicked.connect(lambda _=False, item=p: self._on_rate_plugin(item))
-            top.addWidget(btn_rate)
+            btn_row.addWidget(btn_rate)
 
             if p.get("update_available") and p.get("latest_version"):
                 btn_upd = QPushButton(f"⬆ Update v{p['latest_version']}")
@@ -346,29 +362,25 @@ class PluginsTab(QWidget):
                         btn_upd.setEnabled(False)
                         btn_upd.setText("⏳ Updating...")
                     btn_upd.clicked.connect(lambda _=False, item=cat_match, b=btn_upd: self._on_download_core(item, b))
-                    top.addWidget(btn_upd)
+                    btn_row.addWidget(btn_upd)
 
             btn_open = QPushButton("Open")
             btn_open.setEnabled(p["enabled"] and p["loaded"])
             btn_open.clicked.connect(lambda _=False, pid=p["id"]: self._open_plugin_page(pid))
-            top.addWidget(btn_open)
+            btn_row.addWidget(btn_open)
 
             if not p["builtin"]:
                 btn_rm = QPushButton("Uninstall")
                 btn_rm.clicked.connect(lambda _=False, pid=p["id"]: self.manager.uninstall_plugin(pid))
-                top.addWidget(btn_rm)
+                btn_row.addWidget(btn_rm)
 
-            c_lay.addLayout(top)
-
-            desc = QLabel(f"{p['description']}  <i>(by {p['author']} • {p['category']})</i>")
-            desc.setWordWrap(True)
-            desc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
-            desc.setStyleSheet("font-size: 11px; opacity: 0.85; border: none; padding: 0px;")
-            c_lay.addWidget(desc)
+            btn_row.addStretch()
+            c_lay.addLayout(btn_row)
 
             if p.get("error"):
                 err_lbl = QLabel(f"⚠️ Isolated Error: {p['error'].splitlines()[0]}")
                 err_lbl.setWordWrap(True)
+                err_lbl.setMinimumWidth(0)
                 err_lbl.setStyleSheet("font-size: 10px; color: #f87171; border: none; padding: 0px;")
                 c_lay.addWidget(err_lbl)
 
