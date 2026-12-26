@@ -288,17 +288,19 @@ class PluginsTab(QWidget):
 
         # 3. Official Plugins (GitHub & Calyx Website Catalog Spreadsheet)
         self.grp_catalog = QGroupBox("☁️ Official Plugins")
-        self.grp_catalog.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self.grp_catalog.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.catalog_lay = QVBoxLayout(self.grp_catalog)
         self.catalog_lay.setContentsMargins(10, 8, 10, 10)
         self.catalog_lay.setSpacing(6)
+        self.catalog_lay.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         cat_hdr = QHBoxLayout()
         cat_hdr.setContentsMargins(0, 0, 0, 0)
         cat_hdr.setSpacing(8)
         lbl_cat_info = QLabel("Available official plugins fetched from GitHub and the Calyx Website Catalog (<b>only certified plugins shown</b>). Click <b>Install</b> to download &amp; verify:")
         lbl_cat_info.setWordWrap(True)
-        lbl_cat_info.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        lbl_cat_info.setMinimumWidth(0)
+        lbl_cat_info.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         lbl_cat_info.setStyleSheet("font-size: 11px; opacity: 0.85; padding: 0px;")
         cat_hdr.addWidget(lbl_cat_info, 1, Qt.AlignmentFlag.AlignTop)
 
