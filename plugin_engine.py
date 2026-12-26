@@ -11,9 +11,14 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
+import tempfile
+import threading
 import traceback
+import urllib.error
+import urllib.request
 import zipfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -31,6 +36,32 @@ PLUGIN_STATE_FILE = os.path.join(PLUGINS_ROOT_DIR, "plugin_state.json")
 
 VALID_CATEGORIES = ("STREAM TOOLS", "OVERLAY & DISPLAY", "PLUGINS")
 VALID_PLUGIN_ROLES = ("streamer", "content_creator", "director")
+
+_PRESERVED_JSON_NAMES = {"config.json", "settings.json", "user_config.json", "user_settings.json", "state.json"}
+_PRESERVED_EXTS = (".db", ".sqlite", ".sqlite3", ".ini", ".cfg")
+_PRESERVED_DIRS = ("data", "user_data")
+
+
+def _parse_semver(ver: Any) -> Tuple[Tuple[int, ...], int, str]:
+    """Parses a version string like 'v1.2.3-beta.1' into a sortable tuple."""
+    s = str(ver or "").strip().lstrip("vV")
+    if not s:
+        return ((0,), 0, "")
+    main_part, sep, pre_part = s.partition("-")
+    nums: List[int] = []
+    for tok in re.split(r"[.]", main_part):
+        m = re.match(r"^\d+", tok)
+        nums.append(int(m.group(0)) if m else 0)
+    # Final release (no prerelease tag) ranks higher than same-number prerelease
+    is_final = 0 if sep else 1
+    return (tuple(nums) if nums else (0,), is_final, pre_part.lower())
+
+
+def _is_newer_version(remote_ver: Any, local_ver: Any) -> bool:
+    """Returns True if remote_ver is strictly newer than local_ver."""
+    if not remote_ver:
+        return False
+    return _parse_semver(remote_ver) > _parse_semver(local_ver)
 
 
 def sanitize_plugin_category(raw_cat: Any) -> str:
@@ -535,12 +566,59 @@ def validate_manifest(manifest: Any) -> Tuple[bool, str]:
     return True, "OK"
 
 
+def _validate_zip_safety(zf: zipfile.ZipFile, max_entries: int = 1000, max_total_bytes: int = 100 * 1024 * 1024) -> Tuple[bool, str]:
+    """Blocks path traversal, null bytes, symlinks, duplicate entries, and zip bombs."""
+    infos = zf.infolist()
+    if len(infos) > max_entries:
+        return False, f"Plugin archive contains too many entries ({len(infos)} > {max_entries})."
+    total_size = 0
+    seen: set = set()
+    for info in infos:
+        raw_name = info.filename
+        norm = raw_name.replace("\\", "/")
+        if "\x00" in norm or norm.startswith("/") or ".." in norm.split("/") or (len(norm) >= 2 and norm[1] == ":"):
+            return False, f"Unsafe archive path rejected: {raw_name}"
+        if norm.endswith("/"):
+            continue
+        key = norm.lower()
+        if key in seen:
+            return False, f"Duplicate archive entry rejected: {raw_name}"
+        seen.add(key)
+        # Reject Unix symlinks (mode 0120000)
+        if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            return False, f"Symbolic link entry rejected: {raw_name}"
+        total_size += max(0, info.file_size)
+        if total_size > max_total_bytes:
+            return False, "Plugin archive exceeds maximum safe uncompressed size (100 MB)."
+        if info.file_size > 10 * 1024 * 1024 and info.compress_size > 0 and (info.file_size / info.compress_size) > 100:
+            return False, f"Suspicious compression ratio detected for: {raw_name}"
+    return True, "OK"
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest_dir: str) -> None:
+    """Safely extracts a validated ZIP ensuring every target resolves inside dest_dir."""
+    dest_real = os.path.realpath(dest_dir)
+    for info in zf.infolist():
+        norm = info.filename.replace("\\", "/")
+        if norm.endswith("/"):
+            continue
+        target_path = os.path.realpath(os.path.join(dest_real, *norm.split("/")))
+        if os.path.commonpath([dest_real, target_path]) != dest_real:
+            raise ValueError(f"Unsafe extraction path blocked: {info.filename}")
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        with zf.open(info, "r") as src, open(target_path, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+
+
 def inspect_calyxplugin_archive(archive_path: str) -> Tuple[bool, Dict[str, Any], str]:
-    """Reads and validates plugin.json + SHA-256 checksums inside a .calyxplugin ZIP."""
+    """Reads and validates plugin.json + ZIP safety + SHA-256 checksums inside a .calyxplugin ZIP."""
     if not os.path.exists(archive_path):
         return False, {}, "Plugin file not found."
     try:
         with zipfile.ZipFile(archive_path, "r") as zf:
+            safe_ok, safe_msg = _validate_zip_safety(zf)
+            if not safe_ok:
+                return False, {}, f"Invalid .calyxplugin: {safe_msg}"
             names = zf.namelist()
             if "plugin.json" not in names:
                 return False, {}, "Invalid .calyxplugin: missing plugin.json at archive root."
@@ -982,6 +1060,68 @@ class PluginManager(QObject):
         except Exception:
             pass
 
+    @staticmethod
+    def _snapshot_plugin_user_data(dest_dir: str) -> Dict[str, Any]:
+        """Captures user config/settings files and data/ folders so updates preserve them."""
+        snap: Dict[str, Any] = {"files": {}, "dirs": {}}
+        if not os.path.isdir(dest_dir):
+            return snap
+        for name in os.listdir(dest_dir):
+            full = os.path.join(dest_dir, name)
+            low = name.lower()
+            if os.path.isfile(full):
+                if low in _PRESERVED_JSON_NAMES or low.endswith(_PRESERVED_EXTS):
+                    try:
+                        with open(full, "rb") as f:
+                            snap["files"][name] = f.read()
+                    except OSError:
+                        pass
+            elif os.path.isdir(full) and low in _PRESERVED_DIRS:
+                dir_files: Dict[str, bytes] = {}
+                for root, _, files in os.walk(full):
+                    for fn in files:
+                        fp = os.path.join(root, fn)
+                        rel = os.path.relpath(fp, full)
+                        try:
+                            with open(fp, "rb") as f:
+                                dir_files[rel] = f.read()
+                        except OSError:
+                            pass
+                if dir_files:
+                    snap["dirs"][name] = dir_files
+        return snap
+
+    @staticmethod
+    def _restore_plugin_user_data(snap: Dict[str, Any], dest_dir: str) -> None:
+        """Restores user settings over extracted defaults, deep-merging JSON dicts so new keys stay."""
+        for name, saved_bytes in (snap.get("files") or {}).items():
+            target = os.path.join(dest_dir, name)
+            if name.lower() in _PRESERVED_JSON_NAMES and os.path.isfile(target):
+                try:
+                    new_obj = json.loads(saved_bytes.decode("utf-8"))
+                    def_obj = json.loads(open(target, "r", encoding="utf-8").read())
+                    if isinstance(def_obj, dict) and isinstance(new_obj, dict):
+                        merged = {**def_obj, **new_obj}
+                        with open(target, "w", encoding="utf-8") as f:
+                            json.dump(merged, f, indent=2)
+                        continue
+                except Exception:
+                    pass
+            try:
+                with open(target, "wb") as f:
+                    f.write(saved_bytes)
+            except OSError:
+                pass
+        for dname, rel_map in (snap.get("dirs") or {}).items():
+            for rel, data_bytes in rel_map.items():
+                target = os.path.join(dest_dir, dname, rel)
+                try:
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(target, "wb") as f:
+                        f.write(data_bytes)
+                except OSError:
+                    pass
+
     def install_calyxplugin(self, archive_path: str) -> Tuple[bool, str]:
         ok, manifest, msg = inspect_calyxplugin_archive(archive_path)
         if not ok:
@@ -990,25 +1130,17 @@ class PluginManager(QObject):
         dest_dir = os.path.join(self.plugins_dir, pid)
         if pid in self._registry and not self._registry[pid]["builtin"]:
             self.unload_plugin(pid)
-        saved_config_bytes: Optional[bytes] = None
-        existing_cfg = os.path.join(dest_dir, "config.json")
-        if os.path.isfile(existing_cfg):
-            try:
-                with open(existing_cfg, "rb") as f:
-                    saved_config_bytes = f.read()
-            except OSError:
-                saved_config_bytes = None
+        saved_user_data = self._snapshot_plugin_user_data(dest_dir)
         if os.path.exists(dest_dir):
             shutil.rmtree(dest_dir, ignore_errors=True)
         os.makedirs(dest_dir, exist_ok=True)
         with zipfile.ZipFile(archive_path, "r") as zf:
-            zf.extractall(dest_dir)
-        if saved_config_bytes is not None and not os.path.exists(existing_cfg):
-            try:
-                with open(existing_cfg, "wb") as f:
-                    f.write(saved_config_bytes)
-            except OSError:
-                pass
+            safe_ok, safe_msg = _validate_zip_safety(zf)
+            if not safe_ok:
+                self._restore_plugin_user_data(saved_user_data, dest_dir)
+                return False, f"Install blocked: {safe_msg}"
+            _safe_extract_zip(zf, dest_dir)
+        self._restore_plugin_user_data(saved_user_data, dest_dir)
 
         self._enabled_state[pid] = True
         self._save_state()
@@ -1045,15 +1177,22 @@ class PluginManager(QObject):
         return True, f"Uninstalled '{plugin_id}'."
 
     def list_plugins(self) -> List[Dict[str, Any]]:
-        core_ids = {c["id"] for c in self._remote_catalog if c.get("core", True)}
+        catalog_by_id = {c["id"]: c for c in self._remote_catalog if isinstance(c, dict) and c.get("id")}
+        core_ids = {pid for pid, c in catalog_by_id.items() if c.get("core", True)}
         out = []
         for pid, info in self._registry.items():
             m = info["manifest"]
             rinfo = self._get_rating_for_plugin(pid)
+            local_ver = str(m.get("version", "1.0.0"))
+            cat_entry = catalog_by_id.get(pid)
+            latest_ver = str(cat_entry.get("version", "")) if cat_entry else ""
+            has_update = bool(cat_entry and _is_newer_version(latest_ver, local_ver))
             out.append({
                 "id": pid,
                 "name": m.get("name", pid),
-                "version": m.get("version", "1.0.0"),
+                "version": local_ver,
+                "latest_version": latest_ver,
+                "update_available": has_update,
                 "author": m.get("author", "Unknown"),
                 "description": m.get("description", ""),
                 "category": m.get("category", "PLUGINS"),
@@ -1068,6 +1207,14 @@ class PluginManager(QObject):
                 "rating_count": rinfo.get("rating_count", 0),
             })
         return out
+
+    def list_plugin_updates(self) -> List[Dict[str, Any]]:
+        """Returns installed plugins that have a newer version available in the catalog."""
+        updates: List[Dict[str, Any]] = []
+        for entry in self.list_core_catalog():
+            if entry.get("installed") and entry.get("update_available"):
+                updates.append(entry)
+        return updates
 
     def get_website_base_url(self) -> str:
         env_base = os.environ.get("CALYX_WEBSITE_BASE_URL", "").strip()
@@ -1095,9 +1242,6 @@ class PluginManager(QObject):
 
     def refresh_core_catalog_async(self):
         """Fetches the latest plugins/catalog.json from GitHub, certified Calyx Website catalog, and ratings.json."""
-        import threading
-        import urllib.request
-
         def _fetch():
             base_url = self.get_website_base_url()
             github_urls = [
@@ -1178,6 +1322,9 @@ class PluginManager(QObject):
         for entry in self._remote_catalog:
             pid = entry["id"]
             installed_info = self._registry.get(pid)
+            installed_ver = str(installed_info["manifest"].get("version", "1.0.0")) if installed_info else ""
+            remote_ver = str(entry.get("version", "1.0.0"))
+            update_avail = bool(installed_info and _is_newer_version(remote_ver, installed_ver))
             rinfo = self._get_rating_for_plugin(pid, entry)
             out.append({
                 **entry,
@@ -1186,6 +1333,8 @@ class PluginManager(QObject):
                 "rating_avg": rinfo.get("rating_avg"),
                 "rating_count": rinfo.get("rating_count", 0),
                 "installed": installed_info is not None,
+                "installed_version": installed_ver,
+                "update_available": update_avail,
                 "enabled": bool(installed_info["enabled"]) if installed_info else False,
                 "loaded": bool(installed_info and installed_info["instance"] is not None),
             })
@@ -1199,9 +1348,6 @@ class PluginManager(QObject):
         session_token: str = "",
     ) -> Tuple[bool, Dict[str, Any]]:
         """Submits an in-app plugin rating (1-5) to POST /api/plugins/rate."""
-        import urllib.error
-        import urllib.request
-
         rate_url = os.environ.get("CALYX_WEBSITE_RATE_URL", f"{self.get_website_base_url()}/api/plugins/rate").strip()
         tok = str(session_token or getattr(self.overlay, "calyx_session_token", "") or "").strip()
         headers = {
@@ -1254,9 +1400,6 @@ class PluginManager(QObject):
 
     def download_core_plugin_archive(self, plugin_id: str, dest_path: str) -> Tuple[bool, str]:
         """Downloads a core .calyxplugin package from GitHub and verifies its SHA-256 manifest."""
-        import urllib.error
-        import urllib.request
-
         entry = next((e for e in self._remote_catalog if e["id"] == plugin_id), None)
         if not entry:
             return False, f"Unknown core plugin '{plugin_id}'."
@@ -1296,8 +1439,6 @@ class PluginManager(QObject):
 
     def download_and_install_core_plugin(self, plugin_id: str) -> Tuple[bool, str]:
         """Synchronously downloads, verifies, and installs a core plugin."""
-        import tempfile
-
         with tempfile.TemporaryDirectory() as tmp:
             tmp_pkg = os.path.join(tmp, f"{plugin_id}.calyxplugin")
             ok, msg = self.download_core_plugin_archive(plugin_id, tmp_pkg)
@@ -1477,6 +1618,7 @@ class PluginManager(QObject):
 
     def get_service_policy(self, service_name: str) -> Dict[str, Any]:
         svc = self._services.get(str(service_name or "").strip().lower())
+        return dict(svc.get("policy", {})) if svc else {}
 
     # ------------------------------------------------------------------
     # Stream Launchpad Plugin Actions & Abort Hooks

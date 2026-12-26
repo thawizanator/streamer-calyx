@@ -336,6 +336,18 @@ class PluginsTab(QWidget):
             btn_rate.clicked.connect(lambda _=False, item=p: self._on_rate_plugin(item))
             top.addWidget(btn_rate)
 
+            if p.get("update_available") and p.get("latest_version"):
+                btn_upd = QPushButton(f"⬆ Update v{p['latest_version']}")
+                btn_upd.setToolTip(f"Update from v{p['version']} to v{p['latest_version']} (your settings are preserved).")
+                btn_upd.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 3px 10px; border-radius: 4px;")
+                cat_match = next((c for c in self.manager.list_core_catalog() if c.get("id") == p["id"]), None)
+                if cat_match:
+                    if p["id"] in self._dl_workers:
+                        btn_upd.setEnabled(False)
+                        btn_upd.setText("⏳ Updating...")
+                    btn_upd.clicked.connect(lambda _=False, item=cat_match, b=btn_upd: self._on_download_core(item, b))
+                    top.addWidget(btn_upd)
+
             btn_open = QPushButton("Open")
             btn_open.setEnabled(p["enabled"] and p["loaded"])
             btn_open.clicked.connect(lambda _=False, pid=p["id"]: self._open_plugin_page(pid))
@@ -412,7 +424,18 @@ class PluginsTab(QWidget):
             self.tbl_catalog.setItem(row, 6, ver_item)
             self.tbl_catalog.setItem(row, 7, cert_item)
 
-            if entry.get("installed"):
+            if entry.get("installed") and entry.get("update_available"):
+                btn_upd = QPushButton(f"⬆ Update v{entry.get('version', '')}")
+                btn_upd.setToolTip(
+                    f"Update from v{entry.get('installed_version', '?')} to v{entry.get('version', '?')} (settings preserved)"
+                )
+                btn_upd.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; padding: 3px 10px; border-radius: 4px;")
+                if pid in self._dl_workers:
+                    btn_upd.setEnabled(False)
+                    btn_upd.setText("⏳ Updating...")
+                btn_upd.clicked.connect(lambda _=False, item=entry, b=btn_upd: self._on_download_core(item, b))
+                self.tbl_catalog.setCellWidget(row, 8, btn_upd)
+            elif entry.get("installed"):
                 lbl_inst = QLabel(" ✅ Installed ")
                 lbl_inst.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 lbl_inst.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px;")
@@ -487,6 +510,14 @@ class PluginsTab(QWidget):
                 QMessageBox.information(self, "Already Rated (Anonymous)", msg)
             else:
                 QMessageBox.warning(self, "Rating Failed", str(res.get("error") or "Could not submit rating."))
+
+    def trigger_plugin_update(self, plugin_id: str):
+        """Triggers the download & install flow for an available plugin update."""
+        entry = next((c for c in self.manager.list_core_catalog() if c.get("id") == plugin_id), None)
+        if not entry:
+            return
+        dummy_btn = QPushButton()
+        self._on_download_core(entry, dummy_btn)
 
     def _on_download_core(self, entry: Dict[str, Any], btn: QPushButton):
         pid = entry["id"]

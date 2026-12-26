@@ -5,21 +5,19 @@ import time
 import webbrowser
 import urllib.request
 import urllib.parse
-import urllib.error
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
                              QComboBox, QPushButton, QSlider, QColorDialog, 
-                             QMessageBox, QLineEdit, QTabWidget, QCheckBox, 
-                             QGroupBox, QProgressBar, QDialog, QButtonGroup, 
+                             QMessageBox, QLineEdit, QCheckBox, 
+                             QGroupBox, QProgressBar, QButtonGroup, 
                              QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu, QFileDialog)
 from PyQt6.QtGui import QIcon, QPixmap, QPainter, QColor, QPen, QKeySequence, QShortcut, QGuiApplication
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from updater import (UpdateCheckWorker, DownloadWorker, apply_update_and_restart, 
-                     CURRENT_VERSION, BUILD_COMMIT, get_build_commit, get_full_version_string,
-                     get_clickable_version_html, get_commit_url,
-                     is_newer_version, GITHUB_REPO)
-from debug_logger import log_debug, get_crash_log_path, get_debug_log_path, is_beta_build
+                     CURRENT_VERSION, get_build_commit, get_full_version_string,
+                     get_clickable_version_html, GITHUB_REPO)
+from debug_logger import log_debug, is_beta_build
 import theme_manager
 from bug_report_dialog import BugReportDialog
 from chronos_tab import ChronosTab
@@ -1796,7 +1794,7 @@ class SystemTab(QWidget):
         )
         msg.setTextFormat(Qt.TextFormat.RichText)
         btn_yes = msg.addButton("Download Now", QMessageBox.ButtonRole.AcceptRole)
-        btn_no = msg.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+        msg.addButton("Later", QMessageBox.ButtonRole.RejectRole)
         msg.setDefaultButton(btn_yes)
         msg.exec()
         if msg.clickedButton() == btn_yes and download_url:
@@ -2074,7 +2072,6 @@ SIDEBAR_CATEGORIES = [
     ]),
     ("tools", "STREAM TOOLS", [
         (3, "🌐  Platform Macros", "btn_nav_twitch"),
-        (15, "🌐  Multi-Platform", "btn_nav_gateway"),
         (5, "⏱️  Chronos Timers", "btn_nav_chronos"),
         (6, "📜  Rotating Text", "btn_nav_trivia"),
         (7, "🎬  Stream Director", "btn_nav_director"),
@@ -2083,6 +2080,7 @@ SIDEBAR_CATEGORIES = [
     ("system", "SYSTEM & SETTINGS", [
         (1, "🖥️  Monitor Setup", "btn_nav_monitor"),
         (8, "🎮  Hotkeys && Peripherals", "btn_nav_hotkeys"),
+        (15, "🌐  Multi-Platform", "btn_nav_gateway"),
         (16, "🧩  Plugins && Add-ons", "btn_nav_plugins"),
         (4, "⚙️  System", "btn_nav_system"),
         (12, "📑  Logs", "btn_nav_logs"),
@@ -2269,6 +2267,14 @@ class SettingsWindow(QWidget):
         self.combo_collapsed_nav.setVisible(False)
         header_row.addWidget(self.combo_collapsed_nav)
 
+        self.btn_notifications = QPushButton("🔔")
+        self.btn_notifications.setObjectName("btnNotifications")
+        self.btn_notifications.setToolTip("Notifications & plugin updates")
+        self.btn_notifications.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_notifications.setMinimumSize(32, 28)
+        self.btn_notifications.clicked.connect(self._show_notifications_menu)
+        header_row.addWidget(self.btn_notifications)
+
         content_layout.addLayout(header_row)
 
         # Stacked Pages
@@ -2419,8 +2425,11 @@ class SettingsWindow(QWidget):
         # Mount enabled core & 3rd-party plugins into sidebar + QStackedWidget
         if hasattr(self, "plugin_manager") and self.plugin_manager:
             self.plugin_manager.attach_settings_window(self)
+            self.plugin_manager.plugins_changed.connect(self._refresh_notification_bell)
+            self.plugin_manager.catalog_updated.connect(self._refresh_notification_bell)
             if hasattr(self, "tab_plugins"):
                 self.tab_plugins.refresh_list()
+        self._refresh_notification_bell()
         self._rebuild_collapsed_nav_combo()
 
         # Apply initial theme
@@ -2561,7 +2570,6 @@ class SettingsWindow(QWidget):
         pref = getattr(self.overlay, "theme_preference", "system")
         effective = theme_manager.apply_theme_to_window(self, pref)
         tert = theme_manager.get_tertiary_text_color(effective)
-        sec = theme_manager.get_secondary_text_color(effective)
         chan = getattr(self.overlay, "update_channel", "stable")
 
         v_link = get_clickable_version_html(color=tert, underline=False)
@@ -2621,6 +2629,55 @@ class SettingsWindow(QWidget):
                     border-color: #9146ff;
                 }}
             """)
+
+    def _refresh_notification_bell(self):
+        if not hasattr(self, "btn_notifications"):
+            return
+        pm = getattr(self, "plugin_manager", None)
+        updates = pm.list_plugin_updates() if pm and hasattr(pm, "list_plugin_updates") else []
+        count = len(updates)
+        if count > 0:
+            self.btn_notifications.setText(f"🔔 {count}")
+            self.btn_notifications.setStyleSheet("font-weight: bold; color: #f59e0b;")
+            names = ", ".join(f"{u.get('name', u['id'])} v{u.get('version', '')}" for u in updates[:5])
+            self.btn_notifications.setToolTip(f"{count} plugin update(s) available: {names}")
+        else:
+            self.btn_notifications.setText("🔔")
+            self.btn_notifications.setStyleSheet("")
+            self.btn_notifications.setToolTip("No pending plugin updates")
+
+    def _show_notifications_menu(self):
+        menu = QMenu(self)
+        pm = getattr(self, "plugin_manager", None)
+        updates = pm.list_plugin_updates() if pm and hasattr(pm, "list_plugin_updates") else []
+        if updates:
+            hdr = menu.addAction(f"Plugin Updates Available ({len(updates)})")
+            hdr.setEnabled(False)
+            menu.addSeparator()
+            for u in updates:
+                pid = u["id"]
+                name = u.get("name", pid)
+                old_v = u.get("installed_version", "?")
+                new_v = u.get("version", "?")
+                act = menu.addAction(f"⬆ {name}: v{old_v} → v{new_v} (Update)")
+                act.triggered.connect(lambda _=False, p_id=pid: self._open_plugin_update(p_id))
+            menu.addSeparator()
+        else:
+            none_act = menu.addAction("All plugins are up to date")
+            none_act.setEnabled(False)
+            menu.addSeparator()
+
+        act_open = menu.addAction("🧩 Open Plugins & Add-ons")
+        act_open.triggered.connect(lambda: self.set_view_index(16))
+        if pm and hasattr(pm, "refresh_core_catalog_async"):
+            act_chk = menu.addAction("🔄 Check for Plugin Updates")
+            act_chk.triggered.connect(pm.refresh_core_catalog_async)
+        menu.exec(self.btn_notifications.mapToGlobal(self.btn_notifications.rect().bottomLeft()))
+
+    def _open_plugin_update(self, plugin_id: str):
+        self.set_view_index(16)
+        if hasattr(self, "tab_plugins") and hasattr(self.tab_plugins, "trigger_plugin_update"):
+            self.tab_plugins.trigger_plugin_update(plugin_id)
 
     def _build_role_menu(self) -> QMenu:
         menu = QMenu(self)
@@ -2931,8 +2988,8 @@ class SettingsWindow(QWidget):
         return super().eventFilter(obj, event)
 
     def show_about_dialog(self):
-        # Switch directly to the System tab where About is prominently displayed
-        self.tabs.setCurrentIndex(4)
+        # Switch directly to the About tab
+        self.tabs.setCurrentIndex(13)
 
     # ------------------------------------------------------------------
     # Phase 14.3 Dynamic Sidebar & QStackedWidget Plugin Injection

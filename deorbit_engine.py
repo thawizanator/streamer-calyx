@@ -1,4 +1,3 @@
-import time
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 from PyQt6.QtGui import QColor
 
@@ -217,24 +216,44 @@ class DeOrbitSequenceEngine(QObject):
         self.is_active = False
         log_debug("DEORBIT", "De-Orbit countdown completed! Stopping broadcast.")
 
-        if self.stop_stream_on_finish and self.slobs_client and self.slobs_client.is_connected():
+        def _finish_stop_stream():
+            if self.stop_stream_on_finish and self.slobs_client and self.slobs_client.is_connected():
+                try:
+                    self.slobs_client._call_rpc("stopStreaming", "StreamingService")
+                    log_debug("DEORBIT", "Dispatched stopStreaming to Streamlabs StreamingService.")
+                except Exception as e:
+                    log_debug("DEORBIT", f"Error stopping stream: {e}")
+
+            if self.close_slobs_on_finish and self.slobs_client and hasattr(self.slobs_client, "shutdown_broadcast_app"):
+                QTimer.singleShot(1500, self.slobs_client.shutdown_broadcast_app)
+                log_debug("DEORBIT", "Scheduled OBS / Streamlabs Desktop shutdown in 1.5s.")
+
+            if self.ifttt_engine:
+                self.ifttt_engine.fire_trigger("deorbit_completed")
+
+            if self.overlay and hasattr(self.overlay, "show_hud_toast"):
+                self.overlay.show_hud_toast("🏁 DE-ORBIT COMPLETE — Broadcast ended safely.", True)
+
+            self.deorbit_completed.emit()
+
+        stopped_rec = False
+        if (
+            self.stop_stream_on_finish
+            and self.slobs_client
+            and self.slobs_client.is_connected()
+            and hasattr(self.slobs_client, "stop_recording_if_active")
+        ):
             try:
-                self.slobs_client._call_rpc("stopStreaming", "StreamingService")
-                log_debug("DEORBIT", "Dispatched stopStreaming to Streamlabs StreamingService.")
+                stopped_rec = bool(self.slobs_client.stop_recording_if_active())
+                if stopped_rec:
+                    log_debug("DEORBIT", "Stopped active recording before stopping stream.")
             except Exception as e:
-                log_debug("DEORBIT", f"Error stopping stream: {e}")
+                log_debug("DEORBIT", f"Error stopping recording: {e}")
 
-        if self.close_slobs_on_finish and self.slobs_client and hasattr(self.slobs_client, "shutdown_broadcast_app"):
-            QTimer.singleShot(1500, self.slobs_client.shutdown_broadcast_app)
-            log_debug("DEORBIT", "Scheduled OBS / Streamlabs Desktop shutdown in 1.5s.")
-
-        if self.ifttt_engine:
-            self.ifttt_engine.fire_trigger("deorbit_completed")
-
-        if self.overlay and hasattr(self.overlay, "show_hud_toast"):
-            self.overlay.show_hud_toast("🏁 DE-ORBIT COMPLETE — Broadcast ended safely.", True)
-
-        self.deorbit_completed.emit()
+        if stopped_rec:
+            QTimer.singleShot(800, _finish_stop_stream)
+        else:
+            _finish_stop_stream()
 
     def abort_deorbit(self):
         if not self.is_active:

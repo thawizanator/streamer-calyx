@@ -8,10 +8,9 @@ Supports:
 import os
 import sys
 import json
-import time
 import socket
 import threading
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer, QUrl, QEventLoop
 from PyQt6.QtWebSockets import QWebSocket
@@ -723,6 +722,25 @@ class StreamlabsClient(QObject):
                 return True
             except Exception as e:
                 log_debug("SLOBS", f"Error saving replay buffer: {e}")
+        return False
+
+    def stop_recording_if_active(self) -> bool:
+        """Stops OBS/SLOBS local recording if it is currently active or starting."""
+        if not self.is_connected():
+            return False
+        try:
+            res = self._call_rpc("getModel", "StreamingService")
+            rec_status = str(res.get("recordingStatus", "")).strip().lower() if isinstance(res, dict) else ""
+            if rec_status in ("recording", "starting"):
+                if getattr(self, "_mode", "local") == "remote":
+                    self._call_rpc_ws_async("toggleRecording", "StreamingService")
+                else:
+                    self._call_rpc("toggleRecording", "StreamingService")
+                self._recording_status = "stopping"
+                log_debug("SLOBS", f"Dispatched toggleRecording to stop active recording (previous status: {rec_status}).")
+                return True
+        except Exception as e:
+            log_debug("SLOBS", f"Error stopping recording: {e}")
         return False
 
     def stop_replay_buffer_if_active(self) -> bool:
