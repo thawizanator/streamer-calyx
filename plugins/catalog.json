@@ -2,16 +2,19 @@
   {
     "id": "calyx.ending_credits",
     "name": "Ending Credits",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "author": "Streamer Calyx",
-    "date": "2026-11-24",
+    "date": "2026-12-25",
     "signed": true,
-    "description": "Customizable movie-style rolling credits scroller & OBS Browser Source HTML exporter.",
+    "description": "Customizable movie-style rolling credits scroller & OBS Browser Source HTML exporter with linked-platform variable insertion (Twitch subs/followers, YouTube, Kick, StreamElements, Streamlabs).",
     "category": "OVERLAY & DISPLAY",
     "icon": "🎬",
     "permissions": [
       "overlay_toast",
-      "config_storage"
+      "config_storage",
+      "network",
+      "loyalty_read",
+      "alerts_read"
     ],
     "download_url": "https://raw.githubusercontent.com/thawizanator/streamer-calyx/develop/plugins/calyx.ending_credits.calyxplugin"
   },
