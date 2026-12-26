@@ -744,6 +744,44 @@ class StarterPlugin(CalyxPluginBase):
         super().on_load(api)
         api.on_event("marker_created", self.on_marker)
 
+        # Optional: Register a checkbox on the Stream Launchpad Launch checklist.
+        # Pass deorbit_callback=... to ALSO add a separate checkbox under the
+        # De-Orbit Actions Checklist on the Launchpad.
+        # api.register_launch_action(
+        #     action_id="start_on_launch",
+        #     label="Start {name} on Launch",
+        #     callback=self.on_stream_launch,
+        #     deorbit_callback=self.on_stream_deorbit,
+        #     tooltip="Runs when you click Launch (and cleans up on De-Orbit).",
+        #     default_enabled=False,
+        # )
+
+        # Optional: Register a De-Orbit-ONLY checkbox in the Launchpad's
+        # De-Orbit Actions Checklist (does not appear in the Launch checklist).
+        # api.register_deorbit_action(
+        #     action_id="cleanup_on_deorbit",
+        #     label="Run {name} cleanup on De-Orbit",
+        #     callback=self.on_stream_deorbit,
+        #     tooltip="Runs when you click DE-ORBIT / END on the Launchpad.",
+        #     default_enabled=False,
+        # )
+
+    def on_stream_launch(self):
+        # Return False or call self.api.abort_launch("Reason") to halt launch.
+        if self.api:
+            self.api.log("{name} launch action triggered.")
+        return True
+
+    def on_stream_deorbit(self):
+        if self.api:
+            self.api.log("{name} de-orbit action triggered.")
+        return True
+
+    def on_unload(self):
+        if self.api:
+            self.api.unregister_launch_action()
+        super().on_unload()
+
     def on_marker(self, payload):
         if self.api:
             self.api.log(f"Observed marker: {{payload}}")
@@ -763,8 +801,41 @@ class StarterPlugin(CalyxPluginBase):
 
         readme = (
             f"# {name}\n\n"
+            "## Quick Start\n"
             "1. Edit `plugin.json`, `main.py`, `help.json`, and `tooltips.json`.\n"
-            "2. Open Streamer Calyx -> Plugins & Add-ons -> Export Folder as `.calyxplugin`.\n"
+            "2. Open **Streamer Calyx -> Plugins & Add-ons -> Export Folder as `.calyxplugin`**.\n\n"
+            "## Launchpad & De-Orbit Checklist Hooks\n"
+            "In `on_load(self, api)` you can add checkboxes directly to the **Stream Launchpad**:\n\n"
+            "- **Launch + optional De-Orbit checkbox:**\n"
+            "  ```python\n"
+            "  api.register_launch_action(\n"
+            '      action_id="my_launch_hook",\n'
+            '      label="Enable feature on Launch",\n'
+            "      callback=self.on_stream_launch,\n"
+            "      deorbit_callback=self.on_stream_deorbit,  # optional: adds a De-Orbit checkbox too\n"
+            '      tooltip="Shown on hover in the Launchpad.",\n'
+            "      default_enabled=False,\n"
+            "  )\n"
+            "  ```\n"
+            "  To stop a launch due to an error, return `False` (or `(False, \"Reason\")`) or call `api.abort_launch(\"Reason\")`.\n\n"
+            "- **De-Orbit-ONLY checkbox:**\n"
+            "  ```python\n"
+            "  api.register_deorbit_action(\n"
+            '      action_id="my_deorbit_hook",\n'
+            '      label="Run cleanup on De-Orbit",\n'
+            "      callback=self.on_stream_deorbit,\n"
+            '      tooltip="Runs when the user clicks DE-ORBIT / END.",\n'
+            "      default_enabled=False,\n"
+            "  )\n"
+            "  ```\n"
+            "- Clean up in `on_unload()` with `api.unregister_launch_action()`.\n\n"
+            "## Persistent Settings & Updates\n"
+            "- Store settings with `api.get_config(default)` / `api.save_config(data)` (saved to `config.json`).\n"
+            "- On plugin updates/reinstalls, Calyx automatically preserves `config.json`, `settings.json`, "
+            "`user_config.json`, `user_settings.json`, `state.json`, `*.db`/`*.sqlite`/`*.sqlite3`/`*.ini`/`*.cfg`, "
+            "and `data/` or `user_data/` folders.\n"
+            "- Existing JSON keys always win while newly added default keys are merged in automatically.\n"
+            "- Bump `\"version\"` in `plugin.json` (and the catalog) to notify users via the header **🔔 Notification Bell**.\n"
         )
         with open(os.path.join(target_dir, "README.md"), "w", encoding="utf-8") as f:
             f.write(readme)
