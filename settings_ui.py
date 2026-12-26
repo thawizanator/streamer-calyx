@@ -259,7 +259,18 @@ class TwitchAuthWorker(QThread):
             server.worker = self
             server.timeout = 0.5
 
-            scopes = "channel:manage:broadcast+moderator:manage:announcements+moderator:manage:shoutouts+user:write:chat+user:read:chat+channel:read:redemptions+channel:manage:redemptions+bits:read"
+            scopes = (
+                "channel:manage:broadcast"
+                "+moderator:manage:announcements"
+                "+moderator:manage:shoutouts"
+                "+user:write:chat"
+                "+user:read:chat"
+                "+channel:read:redemptions"
+                "+channel:manage:redemptions"
+                "+bits:read"
+                "+channel:read:subscriptions"
+                "+moderator:read:followers"
+            )
             encoded_redirect = urllib.parse.quote(self.redirect_uri, safe="")
             auth_url = f"https://id.twitch.tv/oauth2/authorize?client_id={self.client_id}&redirect_uri={encoded_redirect}&response_type=token&scope={scopes}&force_verify=true"
 
