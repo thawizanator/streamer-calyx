@@ -124,6 +124,9 @@ class DeOrbitSequenceEngine(QObject):
         self.start_credits_cycler = True
         self.stop_stream_on_finish = True
         self.close_slobs_on_finish = False
+        self.stop_replay_buffer = True
+        self.stop_recording = True
+        self.show_alerts = True
         self.farewell_chat_message = ""
 
         # Active State
@@ -144,7 +147,7 @@ class DeOrbitSequenceEngine(QObject):
         log_debug("DEORBIT", f"Initiating De-Orbit sequence ({self.remaining_seconds}s countdown).")
 
         # 0. Stop OBS/SLOBS Replay Buffer immediately if active
-        if self.slobs_client and self.slobs_client.is_connected() and hasattr(self.slobs_client, "stop_replay_buffer_if_active"):
+        if self.stop_replay_buffer and self.slobs_client and self.slobs_client.is_connected() and hasattr(self.slobs_client, "stop_replay_buffer_if_active"):
             try:
                 self.slobs_client.stop_replay_buffer_if_active()
             except Exception as e:
@@ -181,7 +184,7 @@ class DeOrbitSequenceEngine(QObject):
         if self.ifttt_engine:
             self.ifttt_engine.fire_trigger("deorbit_started")
 
-        if self.overlay and hasattr(self.overlay, "show_hud_toast"):
+        if self.show_alerts and self.overlay and hasattr(self.overlay, "show_hud_toast"):
             self.overlay.show_hud_toast(f"☄️ DE-ORBIT INITIATED! Ending stream in {self.remaining_seconds}s...", True)
 
         self.deorbit_started.emit(self.countdown_seconds)
@@ -231,14 +234,15 @@ class DeOrbitSequenceEngine(QObject):
             if self.ifttt_engine:
                 self.ifttt_engine.fire_trigger("deorbit_completed")
 
-            if self.overlay and hasattr(self.overlay, "show_hud_toast"):
+            if self.show_alerts and self.overlay and hasattr(self.overlay, "show_hud_toast"):
                 self.overlay.show_hud_toast("🏁 DE-ORBIT COMPLETE — Broadcast ended safely.", True)
 
             self.deorbit_completed.emit()
 
         stopped_rec = False
         if (
-            self.stop_stream_on_finish
+            self.stop_recording
+            and self.stop_stream_on_finish
             and self.slobs_client
             and self.slobs_client.is_connected()
             and hasattr(self.slobs_client, "stop_recording_if_active")
@@ -271,9 +275,9 @@ class DeOrbitSequenceEngine(QObject):
                     pass
         self._muted_sources.clear()
 
-        if self.overlay and hasattr(self.overlay, "flash_temporary_alert"):
+        if self.show_alerts and self.overlay and hasattr(self.overlay, "flash_temporary_alert"):
             self.overlay.flash_temporary_alert(duration_ms=1000, color=QColor("#ef4444"))
-        if self.overlay and hasattr(self.overlay, "show_hud_toast"):
+        if self.show_alerts and self.overlay and hasattr(self.overlay, "show_hud_toast"):
             self.overlay.show_hud_toast("🛑 DE-ORBIT ABORTED — Broadcast remains live.", True)
 
         self.deorbit_aborted.emit()
@@ -286,6 +290,9 @@ class DeOrbitSequenceEngine(QObject):
             "start_credits_cycler": self.start_credits_cycler,
             "stop_stream_on_finish": self.stop_stream_on_finish,
             "close_slobs_on_finish": self.close_slobs_on_finish,
+            "stop_replay_buffer": self.stop_replay_buffer,
+            "stop_recording": self.stop_recording,
+            "show_alerts": self.show_alerts,
             "farewell_chat_message": self.farewell_chat_message,
         }
 
@@ -298,4 +305,7 @@ class DeOrbitSequenceEngine(QObject):
         self.start_credits_cycler = bool(d.get("start_credits_cycler", True))
         self.stop_stream_on_finish = bool(d.get("stop_stream_on_finish", True))
         self.close_slobs_on_finish = bool(d.get("close_slobs_on_finish", False))
+        self.stop_replay_buffer = bool(d.get("stop_replay_buffer", True))
+        self.stop_recording = bool(d.get("stop_recording", True))
+        self.show_alerts = bool(d.get("show_alerts", True))
         self.farewell_chat_message = str(d.get("farewell_chat_message", ""))

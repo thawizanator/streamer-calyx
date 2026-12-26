@@ -2276,15 +2276,16 @@ class SettingsWindow(QWidget):
                     self.combo_collapsed_nav.addItem(f"   {PAGE_TITLES[p_idx]}", p_idx)
         self.combo_collapsed_nav.currentIndexChanged.connect(self._on_collapsed_nav_changed)
         self.combo_collapsed_nav.setVisible(False)
-        header_row.addWidget(self.combo_collapsed_nav)
+        header_row.addWidget(self.combo_collapsed_nav, 1)
 
         self.btn_notifications = QPushButton("🔔")
         self.btn_notifications.setObjectName("btnNotifications")
         self.btn_notifications.setToolTip("Notifications & plugin updates")
         self.btn_notifications.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_notifications.setMinimumSize(32, 28)
+        self.btn_notifications.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.btn_notifications.setFixedSize(34, 28)
         self.btn_notifications.clicked.connect(self._show_notifications_menu)
-        header_row.addWidget(self.btn_notifications)
+        header_row.addWidget(self.btn_notifications, 0)
 
         content_layout.addLayout(header_row)
 
@@ -2649,12 +2650,14 @@ class SettingsWindow(QWidget):
         count = len(updates)
         if count > 0:
             self.btn_notifications.setText(f"🔔 {count}")
-            self.btn_notifications.setStyleSheet("font-weight: bold; color: #f59e0b;")
+            self.btn_notifications.setFixedSize(52 if count < 10 else 60, 28)
+            self.btn_notifications.setStyleSheet("font-weight: bold; color: #f59e0b; padding: 0px 4px;")
             names = ", ".join(f"{u.get('name', u['id'])} v{u.get('version', '')}" for u in updates[:5])
             self.btn_notifications.setToolTip(f"{count} plugin update(s) available: {names}")
         else:
             self.btn_notifications.setText("🔔")
-            self.btn_notifications.setStyleSheet("")
+            self.btn_notifications.setFixedSize(34, 28)
+            self.btn_notifications.setStyleSheet("padding: 0px;")
             self.btn_notifications.setToolTip("No pending plugin updates")
 
     def _show_notifications_menu(self):
