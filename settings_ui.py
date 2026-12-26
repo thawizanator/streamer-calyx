@@ -3144,6 +3144,31 @@ class SettingsWindow(QWidget):
             except Exception:
                 pass
 
+        self._reindex_dynamic_plugin_pages()
+
+    def _reindex_dynamic_plugin_pages(self):
+        """Re-syncs dynamic plugin page_idx, titles, and QButtonGroup IDs after QStackedWidget removal."""
+        new_titles = {}
+        for pinfo in getattr(self, "_dynamic_plugins", {}).values():
+            w = pinfo.get("widget")
+            if not w or not hasattr(self, "stacked_pages"):
+                continue
+            real_idx = self.stacked_pages.indexOf(w)
+            if real_idx < 0:
+                continue
+            pinfo["page_idx"] = real_idx
+            new_titles[real_idx] = pinfo.get("title", "")
+            btn = pinfo.get("btn")
+            if btn:
+                try:
+                    self.nav_button_group.setId(btn, real_idx)
+                    btn.setObjectName(f"nav_btn_{real_idx}")
+                except Exception:
+                    pass
+        self._dynamic_page_titles = new_titles
+        if hasattr(self, "combo_collapsed_nav") and self.combo_collapsed_nav:
+            self._rebuild_collapsed_nav_combo()
+
     def focus_plugin_page(self, plugin_id: str):
         info = self._dynamic_plugins.get(plugin_id)
         if info:
