@@ -1113,6 +1113,32 @@ class StreamLaunchTab(QWidget):
             self._execute_launch_sequence()
             return
 
+        if (
+            self._wait_ticks >= 3
+            and self._is_broadcast_process_running()
+            and getattr(self.slobs_client, "_last_pipe_error", "") == "permission_denied"
+        ):
+            self._wait_broadcast_timer.stop()
+            if hasattr(self, "btn_master_launch"):
+                self.btn_master_launch.setEnabled(True)
+            self._set_live_state(False, stop_timers=False)
+            detail = getattr(self.slobs_client, "_last_pipe_error_detail", "Permission denied")
+            log_debug("LAUNCHPAD", f"Aborting wait: SLOBS pipe permission denied ({detail}).")
+            QMessageBox.warning(
+                self,
+                "Cannot Connect to Streamlabs / OBS (Permission Denied)",
+                "Streamlabs Desktop / OBS is already running, but Windows blocked Calyx from connecting:\n\n"
+                f"{detail}\n\n"
+                "This usually happens when Streamlabs Desktop is running as Administrator while Calyx is not "
+                "(or an antivirus is blocking \\\\.\\pipe\\slobs).\n\n"
+                "• Run Streamer Calyx as Administrator (or disable 'Run as administrator' for Streamlabs Desktop), "
+                "then click 'GO FOR LAUNCH' again.",
+            )
+            return
+
+        if hasattr(self, "btn_master_launch"):
+            self.btn_master_launch.setText(f"⏳  WAITING FOR STREAMLABS / OBS... ({self._wait_ticks}s)")
+
         if self._wait_ticks >= getattr(self, "_wait_max_ticks", 60):
             self._wait_broadcast_timer.stop()
             if hasattr(self, "btn_master_launch"):
@@ -1130,6 +1156,8 @@ class StreamLaunchTab(QWidget):
         if not self._is_live:
             # 0. Ensure OBS / Streamlabs Desktop is open and ready before committing to launch
             if not self.slobs_client.is_connected():
+                # Clear log throttle on explicit user click so any live pipe error is recorded
+                self.slobs_client._pipe_unavailable_logged = False
                 try:
                     self.slobs_client.connect_client()
                 except Exception:

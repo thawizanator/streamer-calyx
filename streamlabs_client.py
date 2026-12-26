@@ -275,12 +275,27 @@ class StreamlabsClient(QObject):
             self._cmd_pipe = open(SLOBS_PIPE_PATH, "r+b", buffering=0)
             self._sub_pipe = open(SLOBS_PIPE_PATH, "r+b", buffering=0)
         except (FileNotFoundError, OSError, PermissionError) as e:
+            err_kind = "not_found"
+            if isinstance(e, PermissionError) or getattr(e, "errno", None) == 13 or getattr(e, "winerror", None) == 5:
+                err_kind = "permission_denied"
+            elif getattr(e, "winerror", None) == 231:
+                err_kind = "pipe_busy"
+            self._last_pipe_error = err_kind
+            self._last_pipe_error_detail = str(e)
             if not getattr(self, "_pipe_unavailable_logged", False):
-                log_debug("SLOBS", f"Streamlabs pipe not available ({e}). Background reconnect will monitor silently until Streamlabs Desktop is running.")
+                if err_kind == "permission_denied":
+                    log_debug(
+                        "SLOBS",
+                        f"Streamlabs pipe access denied ({e}). Streamlabs/OBS may be running as Administrator while Calyx is not.",
+                    )
+                else:
+                    log_debug("SLOBS", f"Streamlabs pipe not available ({e}). Background reconnect will monitor silently until Streamlabs Desktop is running.")
                 self._pipe_unavailable_logged = True
             self._cleanup_pipes()
             return False
 
+        self._last_pipe_error = ""
+        self._last_pipe_error_detail = ""
         self._pipe_unavailable_logged = False
         self._is_connected = True
         self._running = True
