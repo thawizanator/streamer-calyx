@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QTableView,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -41,6 +42,110 @@ from plugin_engine import (
     inspect_calyxplugin_archive,
     sanitize_plugin_category,
 )
+
+
+class _FrozenColumnTableWidget(QTableWidget):
+    """QTableWidget with column 0 ('Plugin Name') frozen/locked during horizontal scroll."""
+
+    def __init__(self, rows: int, cols: int, parent=None):
+        super().__init__(rows, cols, parent)
+        self._frozen_view = QTableView(self)
+        self._frozen_view.setModel(self.model())
+        self._frozen_view.setSelectionModel(self.selectionModel())
+        self._frozen_view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._frozen_view.setAlternatingRowColors(True)
+        self._frozen_view.setShowGrid(True)
+        self._frozen_view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._frozen_view.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._frozen_view.verticalHeader().setVisible(False)
+        self._frozen_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._frozen_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._frozen_view.setStyleSheet("QTableView { border: none; border-right: 1px solid rgba(128,128,128,0.38); }")
+        self._frozen_view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self._frozen_view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+
+        f_hdr = self._frozen_view.horizontalHeader()
+        f_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        f_hdr.setSectionsClickable(True)
+        f_hdr.setSortIndicatorShown(True)
+        f_hdr.sectionClicked.connect(self._on_frozen_header_clicked)
+
+        for col in range(1, cols):
+            self._frozen_view.setColumnHidden(col, True)
+        self._frozen_view.setColumnWidth(0, self.columnWidth(0))
+
+        self.horizontalHeader().sectionResized.connect(self._on_section_resized)
+        self.horizontalHeader().sortIndicatorChanged.connect(self._on_sort_indicator_changed)
+        self.verticalScrollBar().valueChanged.connect(self._frozen_view.verticalScrollBar().setValue)
+        self._frozen_view.verticalScrollBar().valueChanged.connect(self.verticalScrollBar().setValue)
+
+        self.viewport().stackUnder(self._frozen_view)
+        self._update_frozen_geometry()
+        self._frozen_view.show()
+
+    def _on_frozen_header_clicked(self, logical_index: int):
+        if not self.isSortingEnabled():
+            return
+        cur_col = self.horizontalHeader().sortIndicatorSection()
+        cur_order = self.horizontalHeader().sortIndicatorOrder()
+        new_order = (
+            Qt.SortOrder.DescendingOrder
+            if (cur_col == logical_index and cur_order == Qt.SortOrder.AscendingOrder)
+            else Qt.SortOrder.AscendingOrder
+        )
+        self.sortItems(logical_index, new_order)
+        self.horizontalHeader().setSortIndicator(logical_index, new_order)
+
+    def _on_sort_indicator_changed(self, logical_index: int, order: Qt.SortOrder):
+        if logical_index == 0:
+            self._frozen_view.horizontalHeader().setSortIndicatorShown(True)
+            self._frozen_view.horizontalHeader().setSortIndicator(0, order)
+        else:
+            self._frozen_view.horizontalHeader().setSortIndicatorShown(False)
+
+    def _on_section_resized(self, logical_index: int, _old_size: int, new_size: int):
+        if logical_index == 0:
+            self._frozen_view.setColumnWidth(0, new_size)
+            self._update_frozen_geometry()
+
+    def setColumnWidth(self, column: int, width: int):
+        super().setColumnWidth(column, width)
+        if column == 0 and hasattr(self, "_frozen_view"):
+            self._frozen_view.setColumnWidth(0, width)
+            self._update_frozen_geometry()
+
+    def setRowHeight(self, row: int, height: int):
+        super().setRowHeight(row, height)
+        if hasattr(self, "_frozen_view"):
+            self._frozen_view.setRowHeight(row, height)
+
+    def setColumnCount(self, columns: int):
+        super().setColumnCount(columns)
+        if hasattr(self, "_frozen_view"):
+            for col in range(1, columns):
+                self._frozen_view.setColumnHidden(col, True)
+
+    def _update_frozen_geometry(self):
+        if not hasattr(self, "_frozen_view"):
+            return
+        hdr_h = self.horizontalHeader().height()
+        self._frozen_view.horizontalHeader().setFixedHeight(hdr_h)
+        x = self.frameWidth()
+        y = self.frameWidth()
+        w = self.columnWidth(0)
+        h = self.viewport().height() + hdr_h
+        self._frozen_view.setGeometry(x, y, w, h)
+        self._frozen_view.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_frozen_geometry()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_frozen_geometry()
 
 
 class _CorePluginDownloadWorker(QThread):
@@ -202,7 +307,7 @@ class PluginsTab(QWidget):
         cat_hdr.addWidget(self.btn_refresh_cat, 0, Qt.AlignmentFlag.AlignTop)
         self.catalog_lay.addLayout(cat_hdr)
 
-        self.tbl_catalog = QTableWidget(0, 9)
+        self.tbl_catalog = _FrozenColumnTableWidget(0, 9)
         self.tbl_catalog.setHorizontalHeaderLabels(["Plugin Name", "Type", "Location", "Rating", "Author", "Date", "Version", "Cert", "Action"])
         self.tbl_catalog.setAlternatingRowColors(True)
         self.tbl_catalog.setShowGrid(True)
@@ -466,7 +571,7 @@ class PluginsTab(QWidget):
                 btn_dl.clicked.connect(lambda _=False, item=entry, b=btn_dl: self._on_download_core(item, b))
                 self.tbl_catalog.setCellWidget(row, 8, btn_dl)
 
-            self.tbl_catalog.setRowHeight(row, 30)
+            self.tbl_catalog.setRowHeight(row, 32)
 
         self.tbl_catalog.setSortingEnabled(True)
 
