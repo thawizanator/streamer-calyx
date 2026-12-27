@@ -401,6 +401,7 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
             self.assertNotIn("plugin.test_hk.trigger", ids)
         finally:
             mgr.unregister_dynamic_actions_by_prefix("plugin.test_hk.")
+            mgr.shutdown()
 
     def test_plugin_help_and_tooltips_lifecycle(self):
         import context_help
@@ -722,6 +723,10 @@ class TestRoleMatrixAndPluginSuspension(unittest.TestCase):
                 self.assertIsInstance(win.tab_cycler._scroll_area, QScrollArea)
                 self.assertGreaterEqual(win.tab_cycler.list_items.minimumHeight(), 100)
             finally:
+                if hasattr(win, "plugin_manager") and win.plugin_manager:
+                    win.plugin_manager.shutdown()
+                if hasattr(win, "tab_director") and win.tab_director and hasattr(win.tab_director, "shutdown"):
+                    win.tab_director.shutdown()
                 win.deleteLater()
 
     def test_setup_wizard_twitch_link_falls_back_when_empty_and_starts_worker(self):
