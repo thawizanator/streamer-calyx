@@ -929,6 +929,7 @@ class AutoClipEngine(QObject):
         """Marks the current stream/recording session closed so the next launch starts a new folder."""
         self._active_session_open = False
         self._last_session_label = ""
+        self._last_session_rotate_ts = 0.0
 
     def start_new_session_log(self, label: str = "", force: bool = False):
         """Creates a fresh timestamped clip/marker log folder for a new live stream or recording session.
