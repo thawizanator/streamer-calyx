@@ -47,6 +47,54 @@ class MomentsLogger(QObject):
         self.session_start_ts: float = time.time()
         self._session_items: list[dict] = []
 
+    def set_logs_root_dir(self, root_dir: str = "") -> bool:
+        """Updates the root filing-cabinet folder where moments_logs/session_* folders are stored."""
+        base = str(root_dir or "").strip() or self.app_dir
+        new_logs_dir = os.path.join(base, "moments_logs")
+        try:
+            os.makedirs(new_logs_dir, exist_ok=True)
+        except OSError as e:
+            log_debug("MOMENTS", f"Invalid moments logs root directory '{new_logs_dir}': {e}")
+            return False
+        self.logs_dir = new_logs_dir
+        return True
+
+    def prune_old_session_logs(self, max_days: int = 0, max_sessions: int = 0) -> int:
+        """Deletes old session_* folders in self.logs_dir according to retention settings."""
+        days = int(max_days or 0)
+        cap = int(max_sessions or 0)
+        if days <= 0 and cap <= 0 or not os.path.isdir(self.logs_dir):
+            return 0
+        import shutil
+        active_dir = os.path.normcase(os.path.abspath(os.path.dirname(self.txt_path))) if self.txt_path else ""
+        candidates = []
+        for entry in os.scandir(self.logs_dir):
+            if not entry.is_dir() or not entry.name.startswith("session_"):
+                continue
+            full = os.path.abspath(entry.path)
+            if active_dir and os.path.normcase(full) == active_dir:
+                continue
+            try:
+                candidates.append((entry.stat().st_mtime, full))
+            except OSError:
+                continue
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        cutoff = time.time() - (days * 86400) if days > 0 else 0.0
+        to_delete = set()
+        for idx, (mtime, full) in enumerate(candidates):
+            if days > 0 and mtime < cutoff:
+                to_delete.add(full)
+            if cap > 0 and idx >= cap:
+                to_delete.add(full)
+        removed = 0
+        for full in to_delete:
+            try:
+                shutil.rmtree(full, ignore_errors=False)
+                removed += 1
+            except OSError:
+                pass
+        return removed
+
     def reset_session(self):
         """Starts a fresh timestamped moments log folder/file and resets the elapsed session clock."""
         self.session_start_ts = time.time()

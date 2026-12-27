@@ -107,6 +107,9 @@ class AutoClipEngine(QObject):
         self.weight_pitch = 0.20
         self.weight_laughter = 0.15
         self.log_orange_moments = True
+        self.require_live_or_recording = True
+        self.log_retention_days = 0
+        self.log_max_sessions = 0
         self.flash_overlay = True
         self.alert_color = "#f59e0b"       # Gold default
         self.play_chime = True
@@ -338,7 +341,12 @@ class AutoClipEngine(QObject):
                 self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
 
     def is_broadcast_active(self) -> bool:
-        """Returns True only when OBS/SLOBS is connected and actively live or recording."""
+        """Returns True when OBS/SLOBS is connected and actively live or recording.
+
+        When ``require_live_or_recording`` is False, returns True so Auto-Clip can run offline.
+        """
+        if not getattr(self, "require_live_or_recording", True):
+            return True
         sc = getattr(self, "slobs_client", None)
         if not sc or not sc.is_connected():
             return False
@@ -925,6 +933,66 @@ class AutoClipEngine(QObject):
             return f"{hrs:02d}:{mins:02d}:{secs:02d}"
         return f"{mins:02d}:{secs:02d}"
 
+    def set_logs_root_dir(self, root_dir: str = ""):
+        """Updates the root filing-cabinet folder where clip_logs/session_* folders are stored."""
+        base = str(root_dir or "").strip() or self.app_dir
+        new_logs_dir = os.path.join(base, "clip_logs")
+        try:
+            os.makedirs(new_logs_dir, exist_ok=True)
+        except OSError as e:
+            log_debug("AUTOCLIP_ERR", f"Invalid logs root directory '{new_logs_dir}': {e}")
+            return False
+        self.logs_dir = new_logs_dir
+        return True
+
+    def prune_old_session_logs(self, max_days: Optional[int] = None, max_sessions: Optional[int] = None) -> int:
+        """Deletes old session_* folders in self.logs_dir according to retention settings.
+
+        Never deletes the currently active session folder.
+        """
+        days = int(self.log_retention_days if max_days is None else max_days)
+        cap = int(self.log_max_sessions if max_sessions is None else max_sessions)
+        if days <= 0 and cap <= 0:
+            return 0
+        if not os.path.isdir(self.logs_dir):
+            return 0
+
+        import shutil
+        active_dir = os.path.normcase(os.path.abspath(os.path.dirname(self.log_file_path))) if self.log_file_path else ""
+        candidates = []
+        for entry in os.scandir(self.logs_dir):
+            if not entry.is_dir() or not entry.name.startswith("session_"):
+                continue
+            full = os.path.abspath(entry.path)
+            if active_dir and os.path.normcase(full) == active_dir:
+                continue
+            try:
+                mtime = entry.stat().st_mtime
+            except OSError:
+                continue
+            candidates.append((mtime, full))
+
+        # Newest first
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        cutoff = time.time() - (days * 86400) if days > 0 else 0.0
+        to_delete = set()
+        for idx, (mtime, full) in enumerate(candidates):
+            if days > 0 and mtime < cutoff:
+                to_delete.add(full)
+            if cap > 0 and idx >= cap:
+                to_delete.add(full)
+
+        removed = 0
+        for full in to_delete:
+            try:
+                shutil.rmtree(full, ignore_errors=False)
+                removed += 1
+            except OSError as e:
+                log_debug("AUTOCLIP_ERR", f"Failed to prune session folder '{full}': {e}")
+        if removed:
+            log_debug("AUTOCLIP", f"Pruned {removed} old session folder(s) from {self.logs_dir}")
+        return removed
+
     def close_session(self):
         """Marks the current stream/recording session closed so the next launch starts a new folder."""
         self._active_session_open = False
@@ -961,6 +1029,8 @@ class AutoClipEngine(QObject):
         self._active_session_open = True
         self._last_session_label = lbl
         log_debug("AUTOCLIP", f"Started new session clip log: {self.log_file_path}")
+        if getattr(self, "log_retention_days", 0) > 0 or getattr(self, "log_max_sessions", 0) > 0:
+            self.prune_old_session_logs()
 
     def _log_clip_to_file(self, line: str):
         """Appends a clip entry with timestamp and 40/20 window to cooldown_clips.txt."""
@@ -1157,6 +1227,7 @@ class AutoClipEngine(QObject):
             "manual_threshold": self.manual_threshold,
             "min_duration_ms": self.min_duration_ms,
             "log_orange_moments": self.log_orange_moments,
+            "require_live_or_recording": getattr(self, "require_live_or_recording", True),
             "flash_overlay": self.flash_overlay,
             "alert_color": self.alert_color,
             "play_chime": self.play_chime,
@@ -1191,6 +1262,7 @@ class AutoClipEngine(QObject):
         self.min_duration_ms = d.get("min_duration_ms", 250)
         self.session_voice_anchor = d.get("session_voice_anchor", 0.35)
         self.log_orange_moments = d.get("log_orange_moments", True)
+        self.require_live_or_recording = bool(d.get("require_live_or_recording", True))
         self.flash_overlay = d.get("flash_overlay", True)
         self.alert_color = d.get("alert_color", "#f59e0b")
         self.play_chime = d.get("play_chime", True)

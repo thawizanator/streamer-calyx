@@ -350,6 +350,17 @@ class MainTab(QWidget):
         self.chk_content_creator.toggled.connect(self.on_content_creator_toggled)
         lay_mode.addWidget(self.chk_content_creator)
 
+        _ac_eng = getattr(self.main_win.overlay, "auto_clip_engine", None) if self.main_win.overlay else None
+        self.chk_autoclip_require_live = QCheckBox("Only run Auto-Clip while Streaming or Recording")
+        self.chk_autoclip_require_live.setStyleSheet("font-weight: bold; font-size: 12px;")
+        self.chk_autoclip_require_live.setToolTip(
+            "When checked, Auto-Clip only listens while OBS/SLOBS is live or recording (standby otherwise). "
+            "Uncheck to let Auto-Clip run anytime it is enabled (e.g., testing or offline)."
+        )
+        self.chk_autoclip_require_live.setChecked(bool(getattr(_ac_eng, "require_live_or_recording", True)))
+        self.chk_autoclip_require_live.toggled.connect(self.on_autoclip_require_live_toggled)
+        lay_mode.addWidget(self.chk_autoclip_require_live)
+
         self.lbl_mode_desc = QLabel()
         self.lbl_mode_desc.setWordWrap(True)
         self.lbl_mode_desc.setTextFormat(Qt.TextFormat.RichText)
@@ -476,6 +487,16 @@ class MainTab(QWidget):
             self.main_win.tab_director.set_streamer_mode(checked)
         if hasattr(self.main_win, "settings_window") and hasattr(self.main_win.settings_window, "update_streamer_mode_state"):
             self.main_win.settings_window.update_streamer_mode_state(checked)
+
+    def on_autoclip_require_live_toggled(self, checked):
+        ov = self.main_win.overlay
+        ac = getattr(ov, "auto_clip_engine", None) if ov else None
+        if ac:
+            ac.require_live_or_recording = bool(checked)
+            if hasattr(ac, "_on_broadcast_state_changed"):
+                ac._on_broadcast_state_changed()
+        if ov and hasattr(ov, "save_settings"):
+            ov.save_settings()
 
     def on_content_creator_toggled(self, checked):
         if self.main_win.overlay:
@@ -1491,6 +1512,56 @@ class SystemTab(QWidget):
 
         layout.addWidget(grp_vault)
 
+        # Group 1c: Log Filing Cabinet & Retention
+        grp_logs = QGroupBox("Log Filing Cabinet && Retention")
+        lay_logs = QVBoxLayout(grp_logs)
+        lay_logs.setSpacing(6)
+
+        logs_dir_row = QHBoxLayout()
+        logs_dir_row.addWidget(QLabel("Logs Root Folder:"))
+        self.txt_logs_root_dir = QLineEdit(getattr(self.main_win.overlay, "logs_root_dir", "") or "")
+        self.txt_logs_root_dir.setPlaceholderText("Default: %APPDATA%\\StreamerCalyx (stores clip_logs & moments_logs)")
+        self.txt_logs_root_dir.editingFinished.connect(self.on_logs_storage_changed)
+        logs_dir_row.addWidget(self.txt_logs_root_dir, 1)
+        self.btn_browse_logs_root = QPushButton("📂 Browse...")
+        self.btn_browse_logs_root.clicked.connect(self.on_browse_logs_root)
+        logs_dir_row.addWidget(self.btn_browse_logs_root)
+        self.btn_reset_logs_root = QPushButton("↺ Default")
+        self.btn_reset_logs_root.clicked.connect(self.on_reset_logs_root)
+        logs_dir_row.addWidget(self.btn_reset_logs_root)
+        self.btn_open_logs_root = QPushButton("📁 Open")
+        self.btn_open_logs_root.clicked.connect(self.on_open_logs_root)
+        logs_dir_row.addWidget(self.btn_open_logs_root)
+        lay_logs.addLayout(logs_dir_row)
+
+        ret_row = QHBoxLayout()
+        ret_row.addWidget(QLabel("Keep logs for (days):"))
+        self.spin_log_days = QSpinBox()
+        self.spin_log_days.setRange(0, 3650)
+        self.spin_log_days.setSpecialValueText("Forever")
+        self.spin_log_days.setValue(int(getattr(self.main_win.overlay, "log_retention_days", 0) or 0))
+        self.spin_log_days.setToolTip("Automatically delete session log folders older than this many days (0 = keep forever).")
+        self.spin_log_days.valueChanged.connect(self.on_logs_storage_changed)
+        ret_row.addWidget(self.spin_log_days)
+
+        ret_row.addSpacing(12)
+        ret_row.addWidget(QLabel("Max session folders:"))
+        self.spin_log_max_sessions = QSpinBox()
+        self.spin_log_max_sessions.setRange(0, 1000)
+        self.spin_log_max_sessions.setSpecialValueText("Unlimited")
+        self.spin_log_max_sessions.setValue(int(getattr(self.main_win.overlay, "log_max_sessions", 0) or 0))
+        self.spin_log_max_sessions.setToolTip("Keep at most this many newest session folders per log type (0 = unlimited).")
+        self.spin_log_max_sessions.valueChanged.connect(self.on_logs_storage_changed)
+        ret_row.addWidget(self.spin_log_max_sessions)
+        ret_row.addStretch()
+
+        self.btn_prune_logs_now = QPushButton("🧹 Clean Up Old Logs Now")
+        self.btn_prune_logs_now.clicked.connect(self.on_prune_logs_now)
+        ret_row.addWidget(self.btn_prune_logs_now)
+        lay_logs.addLayout(ret_row)
+
+        layout.addWidget(grp_logs)
+
         # Group 2: Appearance & Theme
         grp_theme = QGroupBox("Interface Appearance && Theme")
         lay_theme = QVBoxLayout(grp_theme)
@@ -1928,6 +1999,67 @@ class SystemTab(QWidget):
             self.main_win.overlay.auto_launch_broadcast_app = bool(checked)
             if hasattr(self.main_win.overlay, "save_settings"):
                 self.main_win.overlay.save_settings()
+
+    def on_browse_logs_root(self):
+        d = QFileDialog.getExistingDirectory(
+            self, "Select Log Filing Cabinet Folder", self.txt_logs_root_dir.text().strip()
+        )
+        if d:
+            self.txt_logs_root_dir.setText(d)
+            self.on_logs_storage_changed()
+
+    def on_reset_logs_root(self):
+        self.txt_logs_root_dir.setText("")
+        self.on_logs_storage_changed()
+
+    def on_open_logs_root(self):
+        ov = self.main_win.overlay
+        base = self.txt_logs_root_dir.text().strip() or (
+            getattr(ov, "app_dir", "") if ov else os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx")
+        )
+        if not base:
+            base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "StreamerCalyx")
+        os.makedirs(base, exist_ok=True)
+        try:
+            os.startfile(base)
+        except Exception:
+            pass
+
+    def on_logs_storage_changed(self):
+        ov = self.main_win.overlay
+        if not ov:
+            return
+        ov.logs_root_dir = self.txt_logs_root_dir.text().strip()
+        ov.log_retention_days = int(self.spin_log_days.value())
+        ov.log_max_sessions = int(self.spin_log_max_sessions.value())
+        if hasattr(ov, "apply_log_storage_settings"):
+            ov.apply_log_storage_settings(save=True)
+        elif hasattr(ov, "save_settings"):
+            ov.save_settings()
+
+    def on_prune_logs_now(self):
+        ov = self.main_win.overlay
+        if not ov:
+            return
+        days = int(self.spin_log_days.value())
+        cap = int(self.spin_log_max_sessions.value())
+        if days <= 0 and cap <= 0:
+            QMessageBox.information(
+                self, "No Retention Limit Set",
+                "Set 'Keep logs for (days)' and/or 'Max session folders' above 0 first."
+            )
+            return
+        removed = 0
+        ac = getattr(ov, "auto_clip_engine", None)
+        if ac and hasattr(ac, "prune_old_session_logs"):
+            removed += ac.prune_old_session_logs(days, cap)
+        ml = getattr(ov, "moments_logger", None)
+        if ml and hasattr(ml, "prune_old_session_logs"):
+            removed += ml.prune_old_session_logs(days, cap)
+        QMessageBox.information(
+            self, "Log Cleanup Complete",
+            f"Removed {removed} old session folder(s)." if removed else "No old session folders needed cleanup."
+        )
 
     def on_browse_clip_vault(self):
         d = QFileDialog.getExistingDirectory(

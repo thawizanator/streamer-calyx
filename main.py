@@ -597,6 +597,7 @@ class RedBorderOverlay(QMainWindow):
         self.input_manager = InputManager(overlay=self, parent=self)
         self.input_manager.trigger_action.connect(self._handle_input_action)
         self.load_settings()
+        self.apply_log_storage_settings(save=False)
         if self.twitch_token and self.twitch_user_id and getattr(self, "role_profile", "streamer") != "content_creator":
             QTimer.singleShot(1500, self.start_twitch_eventsub)
 
@@ -704,6 +705,9 @@ class RedBorderOverlay(QMainWindow):
         self.auto_launch_broadcast_app = False
         self.broadcast_app_exe = ""
         self.clip_vault_dir = ""
+        self.logs_root_dir = ""
+        self.log_retention_days = 0
+        self.log_max_sessions = 0
         self.streamer_mode = False
         self.content_creator_mode = False
         self.debug_mode = False
@@ -778,6 +782,9 @@ class RedBorderOverlay(QMainWindow):
                     self.auto_launch_broadcast_app = bool(d.get("auto_launch_broadcast_app", False))
                     self.broadcast_app_exe = str(d.get("broadcast_app_exe", "") or "").strip()
                     self.clip_vault_dir = str(d.get("clip_vault_dir", "") or "").strip()
+                    self.logs_root_dir = str(d.get("logs_root_dir", "") or "").strip()
+                    self.log_retention_days = max(0, int(d.get("log_retention_days", 0) or 0))
+                    self.log_max_sessions = max(0, int(d.get("log_max_sessions", 0) or 0))
                     if not self.clip_vault_dir:
                         ac_cfg = d.get("auto_clip_settings") or {}
                         if isinstance(ac_cfg, dict):
@@ -913,6 +920,9 @@ class RedBorderOverlay(QMainWindow):
             "auto_launch_broadcast_app": getattr(self, "auto_launch_broadcast_app", False),
             "broadcast_app_exe": getattr(self, "broadcast_app_exe", ""),
             "clip_vault_dir": getattr(self, "clip_vault_dir", ""),
+            "logs_root_dir": getattr(self, "logs_root_dir", ""),
+            "log_retention_days": int(getattr(self, "log_retention_days", 0) or 0),
+            "log_max_sessions": int(getattr(self, "log_max_sessions", 0) or 0),
             "streamer_mode": self.streamer_mode,
             "content_creator_mode": getattr(self, "content_creator_mode", False),
             "debug_mode": self.debug_mode,
@@ -1308,6 +1318,23 @@ class RedBorderOverlay(QMainWindow):
         self.auto_launch_broadcast_app = bool(enabled)
         self.save_settings()
         log_debug("SYSTEM", f"Auto-launch OBS/SLOBS on Go for Launch toggled: {'ENABLED' if self.auto_launch_broadcast_app else 'DISABLED'}")
+
+    def apply_log_storage_settings(self, save: bool = True):
+        """Applies the user's log filing-cabinet root folder and retention rules to Auto-Clip & Moments Logger."""
+        root = str(getattr(self, "logs_root_dir", "") or "").strip()
+        days = max(0, int(getattr(self, "log_retention_days", 0) or 0))
+        cap = max(0, int(getattr(self, "log_max_sessions", 0) or 0))
+        ac = getattr(self, "auto_clip_engine", None)
+        if ac:
+            if hasattr(ac, "set_logs_root_dir"):
+                ac.set_logs_root_dir(root)
+            ac.log_retention_days = days
+            ac.log_max_sessions = cap
+        ml = getattr(self, "moments_logger", None)
+        if ml and hasattr(ml, "set_logs_root_dir"):
+            ml.set_logs_root_dir(root)
+        if save:
+            self.save_settings()
 
     def set_clip_vault_dir(self, path: str, save: bool = True):
         """Syncs Clip Vault / Replay folder across overlay config, AutoClipEngine, SystemTab, and AutoClipTab."""
