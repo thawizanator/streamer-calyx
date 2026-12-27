@@ -1397,7 +1397,7 @@ class StreamLaunchTab(QWidget):
             if self.overlay:
                 ac = getattr(self.overlay, "auto_clip_engine", None)
                 if ac and hasattr(ac, "start_new_session_log"):
-                    ac.start_new_session_log()
+                    ac.start_new_session_log("live", force=True)
                 ml = getattr(self.overlay, "moments_logger", None)
                 if ml and hasattr(ml, "reset_session"):
                     ml.reset_session()

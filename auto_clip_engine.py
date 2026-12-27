@@ -925,20 +925,40 @@ class AutoClipEngine(QObject):
             return f"{hrs:02d}:{mins:02d}:{secs:02d}"
         return f"{mins:02d}:{secs:02d}"
 
-    def start_new_session_log(self, label: str = ""):
-        """Creates a fresh timestamped clip/marker log file for the new live stream or recording session."""
+    def close_session(self):
+        """Marks the current stream/recording session closed so the next launch starts a new folder."""
+        self._active_session_open = False
+        self._last_session_label = ""
+
+    def start_new_session_log(self, label: str = "", force: bool = False):
+        """Creates a fresh timestamped clip/marker log folder for a new live stream or recording session.
+
+        Reuses the active session folder on repeated SLOBS status events so a single
+        stream never spawns multiple folders. Pass ``force=True`` on an explicit new launch.
+        """
+        lbl = (label or "").strip().lower()
+        if not force and getattr(self, "_active_session_open", False):
+            # Never split an active live stream session with a duplicate 'live' or 'rec' event.
+            log_debug(
+                "AUTOCLIP",
+                f"Keeping active session clip log (ignoring repeated '{lbl or 'session'}' event): {self.log_file_path}",
+            )
+            return
+
         now_ts = time.time()
         last_ts = getattr(self, "_last_session_rotate_ts", 0.0)
-        if now_ts - last_ts < 10.0 and not os.path.exists(self.log_file_path):
+        if not force and now_ts - last_ts < 10.0 and not os.path.exists(self.log_file_path):
             return
         self._last_session_rotate_ts = now_ts
         os.makedirs(self.logs_dir, exist_ok=True)
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        suffix = f"_{label.strip()}" if label and label.strip() else ""
+        suffix = f"_{lbl}" if lbl else ""
         session_dir = os.path.join(self.logs_dir, f"session_{stamp}{suffix}")
         os.makedirs(session_dir, exist_ok=True)
         self.log_file_path = os.path.join(session_dir, f"stream_clips_{stamp}{suffix}.txt")
         self.session_json_path = os.path.splitext(self.log_file_path)[0] + ".json"
+        self._active_session_open = True
+        self._last_session_label = lbl
         log_debug("AUTOCLIP", f"Started new session clip log: {self.log_file_path}")
 
     def _log_clip_to_file(self, line: str):

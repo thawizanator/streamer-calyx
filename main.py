@@ -551,30 +551,48 @@ class RedBorderOverlay(QMainWindow):
         self.twitch_eventsub.bits_cheered.connect(lambda p: self.plugin_manager.dispatch_event("bits", p))
         if slobs_cli:
             slobs_cli.scene_switched.connect(lambda _id, name: self.ifttt_engine.fire_trigger("scene_switched", name))
+            self._slobs_prev_live = False
+            self._slobs_prev_rec = False
             if hasattr(slobs_cli, "streaming_status_changed"):
                 def _on_slobs_stream_state(st):
                     s = str(st).lower()
                     if s == "live":
-                        if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "start_new_session_log"):
-                            self.auto_clip_engine.start_new_session_log("live")
-                        if hasattr(self, "moments_logger") and self.moments_logger:
-                            self.moments_logger.reset_session()
-                        self.ifttt_engine.fire_trigger("stream_started")
-                        if hasattr(self, "plugin_manager") and self.plugin_manager:
-                            self.plugin_manager.dispatch_event("stream_started", {"source": "slobs", "status": s})
+                        was_live = getattr(self, "_slobs_prev_live", False)
+                        self._slobs_prev_live = True
+                        if not was_live:
+                            if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "start_new_session_log"):
+                                self.auto_clip_engine.start_new_session_log("live")
+                            if hasattr(self, "moments_logger") and self.moments_logger:
+                                self.moments_logger.reset_session()
+                            self.ifttt_engine.fire_trigger("stream_started")
+                            if hasattr(self, "plugin_manager") and self.plugin_manager:
+                                self.plugin_manager.dispatch_event("stream_started", {"source": "slobs", "status": s})
                     elif s in ("offline", "ended"):
+                        self._slobs_prev_live = False
+                        if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "close_session"):
+                            self.auto_clip_engine.close_session()
                         self.ifttt_engine.fire_trigger("stream_ended")
                         if hasattr(self, "plugin_manager") and self.plugin_manager:
                             self.plugin_manager.dispatch_event("stream_ended", {"source": "slobs", "status": s})
                 slobs_cli.streaming_status_changed.connect(_on_slobs_stream_state)
             if hasattr(slobs_cli, "recording_status_changed"):
                 def _on_slobs_rec_state(st):
-                    if str(st).lower() == "recording":
-                        if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "start_new_session_log"):
-                            self.auto_clip_engine.start_new_session_log("rec")
-                        if hasattr(self, "moments_logger") and self.moments_logger:
-                            self.moments_logger.reset_session()
-                        self.ifttt_engine.fire_trigger("recording_started")
+                    s = str(st).lower()
+                    if s == "recording":
+                        was_rec = getattr(self, "_slobs_prev_rec", False)
+                        self._slobs_prev_rec = True
+                        is_live = getattr(self, "_slobs_prev_live", False)
+                        if not is_live and not was_rec:
+                            if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "start_new_session_log"):
+                                self.auto_clip_engine.start_new_session_log("rec")
+                            if hasattr(self, "moments_logger") and self.moments_logger:
+                                self.moments_logger.reset_session()
+                            self.ifttt_engine.fire_trigger("recording_started")
+                    elif s in ("offline", "stopped"):
+                        self._slobs_prev_rec = False
+                        if not getattr(self, "_slobs_prev_live", False):
+                            if hasattr(self, "auto_clip_engine") and self.auto_clip_engine and hasattr(self.auto_clip_engine, "close_session"):
+                                self.auto_clip_engine.close_session()
                 slobs_cli.recording_status_changed.connect(_on_slobs_rec_state)
         self.input_manager = InputManager(overlay=self, parent=self)
         self.input_manager.trigger_action.connect(self._handle_input_action)
