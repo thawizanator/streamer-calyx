@@ -1,4 +1,5 @@
-from PyQt6.QtCore import Qt, QTimer
+import time
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QSlider, QGroupBox, QScrollArea, QFrame, QSizePolicy
@@ -21,6 +22,7 @@ class AudioTab(QWidget):
         self.overlay = getattr(main_win, "overlay", None)
         self.auto_clip_engine = getattr(self.overlay, "auto_clip_engine", None)
         self.soundboard_engine = getattr(self.overlay, "soundboard_engine", None)
+        self._last_devices_refresh_ts = 0.0
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -184,8 +186,12 @@ class AudioTab(QWidget):
         # Defer initial device enumeration slightly or populate immediately
         self.refresh_devices()
 
-    def refresh_devices(self):
+    def refresh_devices(self, force: bool = True):
         """Synchronizes input & output dropdowns and sliders from active engines."""
+        now = time.monotonic()
+        if not force and (now - getattr(self, "_last_devices_refresh_ts", 0.0)) < 5.0:
+            return
+        self._last_devices_refresh_ts = now
         # 1. Input Device & Gain (AutoClipEngine)
         if not self.auto_clip_engine and self.overlay:
             self.auto_clip_engine = getattr(self.overlay, "auto_clip_engine", None)

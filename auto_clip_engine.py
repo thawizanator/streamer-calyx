@@ -1,14 +1,12 @@
 import os
-import sys
 import time
 import math
-import struct
 import json
 from collections import deque
 from datetime import datetime
 import numpy as np
 
-from PyQt6.QtCore import QObject, pyqtSignal, QTimer, QIODevice
+from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 from PyQt6.QtMultimedia import QAudio, QMediaDevices, QAudioSource, QAudioFormat, QAudioDevice
 
 try:
@@ -167,6 +165,11 @@ class AutoClipEngine(QObject):
         self._peak_max_laughter = 0.0
         self._peak_max_banter = 0.0
         self._peak_max_crest = 1.0
+        self._dsp_fft_cache = {}
+        self._env_fft_cache = {}
+        self._session_json_cache_path = None
+        self._session_json_cache_items = []
+        self._streamer_mode_initialized = False
         self._reaction_history = self._load_reaction_history()
 
         self.current_level = 0.0
@@ -316,7 +319,14 @@ class AutoClipEngine(QObject):
 
     def set_streamer_mode(self, enabled: bool):
         """Toggles streamer mode gating. Pauses capture when disabled to save CPU."""
-        self.streamer_mode = bool(enabled)
+        new_state = bool(enabled)
+        if getattr(self, "_streamer_mode_initialized", False) and new_state == self.streamer_mode:
+            if not self.streamer_mode and self.audio_source is None:
+                return
+            if self.streamer_mode and (not self.enabled or self.audio_source is not None or not self.is_broadcast_active()):
+                return
+        self._streamer_mode_initialized = True
+        self.streamer_mode = new_state
         log_debug("AUTOCLIP", f"Streamer Mode set to {self.streamer_mode}")
         if not self.streamer_mode:
             self.stop_audio_capture()
@@ -351,17 +361,13 @@ class AutoClipEngine(QObject):
             self.stop_audio_capture()
             self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
             return
-        if self.is_broadcast_active():
-            if self.is_scene_active():
-                self._scene_paused = False
-                if not self._sample_timer.isActive() or not self.audio_source:
-                    self.start_audio_capture()
-            else:
-                self._scene_paused = True
-                self.status_changed.emit(f"Paused (Scene '{self._current_scene_name}')", False)
+        if self.is_scene_active():
+            self._scene_paused = False
+            if not self._sample_timer.isActive() or not self.audio_source:
+                self.start_audio_capture()
         else:
-            self.stop_audio_capture()
-            self.status_changed.emit("Standby (Waiting for Live / Recording in OBS/SLOBS)", False)
+            self._scene_paused = True
+            self.status_changed.emit(f"Paused (Scene '{self._current_scene_name}')", False)
 
     # ------------------ Scene Scoping ------------------
 
@@ -592,14 +598,23 @@ class AutoClipEngine(QObject):
             scaled = mono * gain
 
             # Spectral analysis via rFFT for sub-bass thump rejection (<70Hz) & Vocal VAD (80-3500Hz)
-            win = np.hanning(scaled.size).astype(np.float32)
+            dsp_key = (int(scaled.size), int(sr))
+            cached_dsp = self._dsp_fft_cache.get(dsp_key)
+            if cached_dsp is None:
+                win = np.hanning(scaled.size).astype(np.float32)
+                freqs = np.fft.rfftfreq(scaled.size, d=1.0 / sr)
+                sub_mask = freqs < 70.0
+                vocal_mask = (freqs >= 80.0) & (freqs <= 3500.0)
+                if len(self._dsp_fft_cache) >= 8:
+                    self._dsp_fft_cache.clear()
+                self._dsp_fft_cache[dsp_key] = (win, freqs, sub_mask, vocal_mask)
+            else:
+                win, freqs, sub_mask, vocal_mask = cached_dsp
+
             spec = np.abs(np.fft.rfft(scaled * win))
-            freqs = np.fft.rfftfreq(scaled.size, d=1.0 / sr)
             power = spec * spec
             total_power = float(np.sum(power)) + 1e-12
 
-            sub_mask = freqs < 70.0
-            vocal_mask = (freqs >= 80.0) & (freqs <= 3500.0)
             sub_power = float(np.sum(power[sub_mask]))
             vocal_power = float(np.sum(power[vocal_mask]))
 
@@ -611,7 +626,7 @@ class AutoClipEngine(QObject):
             # Band-filtered signal in vocal tract (zero out <70 Hz in FFT domain)
             fft_full = np.fft.rfft(scaled)
             fft_hp = fft_full.copy()
-            fft_hp[freqs < 70.0] = 0.0
+            fft_hp[sub_mask] = 0.0
             hp_sig = np.fft.irfft(fft_hp, n=scaled.size)
 
             # Raw RMS & Peak on <70Hz-filtered vocal signal
@@ -655,10 +670,18 @@ class AutoClipEngine(QObject):
                 if env_std >= 0.035 and level >= 0.22:
                     env_zm = env - np.mean(env)
                     env_spec = np.abs(np.fft.rfft(env_zm)) ** 2
-                    env_freqs = np.fft.rfftfreq(env_zm.size, d=0.05)  # 20 Hz frame rate
+                    env_key = int(env_zm.size)
+                    cached_env = self._env_fft_cache.get(env_key)
+                    if cached_env is None:
+                        env_freqs = np.fft.rfftfreq(env_zm.size, d=0.05)  # 20 Hz frame rate
+                        laugh_mask = (env_freqs >= 4.2) & (env_freqs <= 6.0)
+                        banter_mask = (env_freqs > 6.0) & (env_freqs <= 10.0)
+                        if len(self._env_fft_cache) >= 8:
+                            self._env_fft_cache.clear()
+                        self._env_fft_cache[env_key] = (env_freqs, laugh_mask, banter_mask)
+                    else:
+                        env_freqs, laugh_mask, banter_mask = cached_env
                     env_total = float(np.sum(env_spec[1:])) + 1e-9
-                    laugh_mask = (env_freqs >= 4.2) & (env_freqs <= 6.0)
-                    banter_mask = (env_freqs > 6.0) & (env_freqs <= 10.0)
                     raw_laugh = float(np.sum(env_spec[laugh_mask])) / env_total
                     raw_banter = float(np.sum(env_spec[banter_mask])) / env_total
                     # Subtract normal speech syllable floor (~24%) and require rhythmic depth
@@ -904,8 +927,7 @@ class AutoClipEngine(QObject):
 
     def start_new_session_log(self, label: str = ""):
         """Creates a fresh timestamped clip/marker log file for the new live stream or recording session."""
-        import time as _t
-        now_ts = _t.time()
+        now_ts = time.time()
         last_ts = getattr(self, "_last_session_rotate_ts", 0.0)
         if now_ts - last_ts < 10.0 and not os.path.exists(self.log_file_path):
             return
@@ -1039,15 +1061,18 @@ class AutoClipEngine(QObject):
         json_path = getattr(self, "session_json_path", "") or (os.path.splitext(self.log_file_path)[0] + ".json")
         entry = self._build_session_entry(payload, kind=kind)
         try:
-            items = []
-            if os.path.exists(json_path):
-                with open(json_path, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                    if isinstance(loaded, list):
-                        items = loaded
-            items.append(entry)
+            if getattr(self, "_session_json_cache_path", None) != json_path:
+                items = []
+                if os.path.exists(json_path):
+                    with open(json_path, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, list):
+                            items = loaded
+                self._session_json_cache_path = json_path
+                self._session_json_cache_items = items
+            self._session_json_cache_items.append(entry)
             with open(json_path, "w", encoding="utf-8") as f:
-                json.dump(items, f, indent=2)
+                json.dump(self._session_json_cache_items, f, indent=2)
         except Exception as e:
             log_debug("AUTOCLIP_ERR", f"Failed to write session JSON '{json_path}': {e}")
 

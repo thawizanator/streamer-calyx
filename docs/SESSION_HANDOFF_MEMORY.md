@@ -15,7 +15,7 @@
 - **Last Pushed State (as of handoff):**
   - `origin/develop`: `05fe141` (local commits `ea84218`, `e8ef85b`, `3994a1f`, `d4c56c2`, and the plugin card clipping fix are **local only** — do not push unless asked).
   - `origin/linux`: `428722c`
-- **Last Desktop Installer Built:** `C:\Users\thawi\Desktop\StreamerCalyx_Setup_e8ef85b.exe` (built *before* `3994a1f`, `d4c56c2`, and the plugin card clipping fix).
+- **Last Desktop Installer Built:** `C:\Users\thawi\Desktop\StreamerCalyx_Setup_2cc9ac3.exe` (`84.91 MB`, signed & verified; includes `2cc9ac3` + 2026-12-26 Overnight Optimization Workup; old `StreamerCalyx_Setup_4122a6d.exe` removed).
 - **Shell Note:** Windows PowerShell 5.1 (`;`, not `&&`/`||`).
 
 ---
@@ -77,6 +77,7 @@ python build_release.py
 | `3994a1f` | AV False-Positive Cleanup | Removed dead `apply_update.cmd` batch swap from `updater.py`; replaced `tasklist` (`stream_launch_tab.py`) and `taskkill` (`streamlabs_client.py`) with native Win32 `CreateToolhelp32Snapshot` / `EnumWindows` + `PostMessageW(WM_CLOSE)`. |
 | `d4c56c2` | WebRTC Security Audit | Hardened `director_security.py` & `webrtc_p2p.py` (see `docs/SECURITY_AUDIT.md`): strict TLS in `open_resilient()`, `secrets.randbelow(10)` passkeys, `PasskeyGuard` (5/min `429`, 5-strike burn `403`, 10-min TTL `410`), pre-approval ICE/SDP gate + DTLS SAS, `ALLOWED_DATACHANNEL_LABELS = {"stream-director"}`, 64KB/text-only JSON & 60 msg/s flood guard, `math.isfinite()`/`bool` rejection & `VIEW_ONLY` mode, `revoke_peer`/`revoke_session`. Verified with `tests/test_security_webrtc.py` (5/5 passed). |
 | *HEAD* | Plugins Tab UI | Fixed bottom clipping of wrapped descriptions on installed plugin cards in `plugins_tab.py` (`refresh_list()`): scoped border stylesheet to `#pluginCard` (removing `padding: 6px;` that leaked onto child `QLabel`s), set card padding to `(10, 8, 10, 10)` / spacing `6`, set `QSizePolicy.Policy.Expanding` / `Minimum` on card and `MinimumExpanding` on `desc`, and set `padding: 0px;` on `desc`/`err_lbl`. |
+| *2026-12-26* | **Overnight Optimization Workup** | See [OVERNIGHT_OPTIMIZATION_REPORT.md](file:///E:/_DEV/Calyx%20-%20App/_monitior%20highlight/docs/OVERNIGHT_OPTIMIZATION_REPORT.md). Lazy-built `AboutTab` (`146.6 → 0.1 ms`) & `HotkeysTab` (`298.0 → 7.6 ms`), cached `SettingsWindow` theme/icon & throttled `AudioTab` refresh (tray reopen avg `89.2 → 8.7 ms`, **10.3× faster**), stopped idle `DiscordVUMeterWidget` (40 Hz) & `SoundboardSpamGuard` (1 Hz) timers, skipped hidden Launchpad telemetry rewrites, fast-pathed `WheelScrollGuard` & `UIActionTelemetryFilter`, deduplicated startup retries, persistent `debug_logger` handles (`186.3 → 9.8 ms`), mtime-cached `context_help.py` (`30.5 → 4.5 ms`), in-memory session JSON caching (`moments_logger.py`, `auto_clip_engine.py`), debounced `soundboard_engine.set_master_volume` (`36.1 → 0.2 ms`) + fixed fallback chime leak + `__new__` guard, guarded `WebRTCManager.stop_session()` self-wait, updated `test_v4_beta2.py` & `test_phase14.py`, rebuilt Ledger, and documented full vs. delta installer analysis. |
 
 ---
 
@@ -86,8 +87,8 @@ python build_release.py
    - `ThaWizanator_CodeSigning.cer` (`4F0585B9717223435582D1F916E17759F2B51496`) is **self-signed** (`Issuer == Subject == CN=ThaWizanator`). All other 13 checks in `test_installer_and_avast_qa.py` pass.
    - Fix: Acquire a public CA-issued certificate (Microsoft Azure Trusted Signing or EV/OV cert from DigiCert/Sectigo), sign the installer/binaries, and submit the first CA-signed build to Avast & Microsoft Defender false-positive portals.
    - Optional: Build a custom PyInstaller bootloader to further reduce baseline AV heuristics.
-2. **Build & Test Fresh Windows Installer:**
-   - Last Desktop installer (`StreamerCalyx_Setup_e8ef85b.exe`) does not yet include `3994a1f` (AV cleanup), `d4c56c2` (WebRTC security), or the `plugins_tab.py` card clipping fix.
+2. **Test Fresh Windows Installer (`StreamerCalyx_Setup_2cc9ac3.exe`):**
+   - Built on 2026-12-26 and placed on Desktop (replaces `StreamerCalyx_Setup_4122a6d.exe`). Includes `3994a1f`, `d4c56c2`, `2cc9ac3`, and all Overnight Optimization Workup changes. Verify live install/reopen behavior on your PC.
 3. **Linux Rebuild & Release Upload:**
    - On Fedora/Podman from the **`linux` branch** (do not merge `develop` into `linux`): run `python3 build_linux.py` and upload `dist/StreamerCalyx-Linux-x86_64.tar.gz` to the `v4.0.0-beta.2` release:
      ```bash

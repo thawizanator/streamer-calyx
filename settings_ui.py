@@ -2119,6 +2119,8 @@ class SettingsWindow(QWidget):
         self._cat_containers = {}
         self._cat_headers = {}
         self._screen_signal_connected = False
+        self._last_applied_theme_state = None
+        self._taskbar_icon_applied = False
 
         init_width = 645 if self.is_sidebar_collapsed else 860
         self.setMinimumSize(540 if self.is_sidebar_collapsed else 740, 500)
@@ -2542,7 +2544,7 @@ class SettingsWindow(QWidget):
 
     def _apply_win32_taskbar_icon(self):
         """Explicitly sets Win32 ICON_BIG and ICON_SMALL from icon.ico so Windows 11 Taskbar never falls back to a generic icon."""
-        if sys.platform != "win32":
+        if sys.platform != "win32" or getattr(self, "_taskbar_icon_applied", False):
             return
         try:
             import ctypes
@@ -2563,6 +2565,7 @@ class SettingsWindow(QWidget):
                 ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
             if hicon_small:
                 ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+            self._taskbar_icon_applied = True
         except Exception:
             pass
 
@@ -2578,11 +2581,16 @@ class SettingsWindow(QWidget):
         self._clamp_to_current_screen()
         self.refresh_theme()
 
-    def refresh_theme(self):
+    def refresh_theme(self, force: bool = False):
         pref = getattr(self.overlay, "theme_preference", "system")
-        effective = theme_manager.apply_theme_to_window(self, pref)
-        tert = theme_manager.get_tertiary_text_color(effective)
+        effective_preview = theme_manager.get_effective_theme(pref)
         chan = getattr(self.overlay, "update_channel", "stable")
+        state = (effective_preview, chan)
+        if not force and getattr(self, "_last_applied_theme_state", None) == state:
+            return
+        effective = theme_manager.apply_theme_to_window(self, pref)
+        self._last_applied_theme_state = (effective, chan)
+        tert = theme_manager.get_tertiary_text_color(effective)
 
         v_link = get_clickable_version_html(color=tert, underline=False)
         self.lbl_v.setText(f"{v_link} <span style='color: {tert};'>• ThaWizanator</span>")
@@ -2600,7 +2608,6 @@ class SettingsWindow(QWidget):
         if hasattr(self, "tab_main"):
             self.tab_main.refresh_theme_labels(effective)
         if hasattr(self, "tab_monitor"):
-            self.tab_monitor.refresh_monitors()
             self.tab_monitor.refresh_theme_labels(effective)
         if hasattr(self, "tab_system"):
             self.tab_system.refresh_theme_labels(effective)
@@ -2609,7 +2616,6 @@ class SettingsWindow(QWidget):
         if hasattr(self, "tab_cycler"):
             self.tab_cycler.refresh_theme_labels(effective)
         if hasattr(self, "tab_director"):
-            self.tab_director.refresh_monitors_list()
             self.tab_director.refresh_theme_labels(effective)
         if hasattr(self, "tab_launch"):
             self.tab_launch.refresh_theme_labels(effective)
@@ -2828,7 +2834,7 @@ class SettingsWindow(QWidget):
             title = self._dynamic_page_titles.get(idx, PAGE_TITLES.get(idx, "Streamer Calyx"))
             self.lbl_page_title.setText(title)
             if idx == 8 and hasattr(self, "tab_hotkeys"):
-                self.tab_hotkeys.populate_table()
+                self.tab_hotkeys.populate_table(force=True)
                 if hasattr(self.tab_hotkeys, "set_role_profile"):
                     self.tab_hotkeys.set_role_profile(
                         getattr(self.overlay, "role_profile", "streamer"),

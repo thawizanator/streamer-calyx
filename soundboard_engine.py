@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, asdict
 from typing import List, Dict, Optional
 
-from PyQt6.QtCore import QObject, pyqtSignal, QUrl, Qt, QThread
+from PyQt6.QtCore import QObject, pyqtSignal, QUrl, Qt, QThread, QTimer
 from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput, QMediaDevices, QAudioDevice
 from debug_logger import log_debug
 
@@ -149,8 +149,12 @@ class SoundboardEngine(QObject):
 
         # Active player pool: list of dicts: {'player': QMediaPlayer, 'audio': QAudioOutput, 'clip_id': str}
         self.active_players: List[Dict] = []
+        self._fallback_chime_players: List[tuple] = []
         self._bound_hotkeys: Dict[str, str] = {} # clip_id -> hotkey_str
         self._last_trigger_time: Dict[str, float] = {} # clip_id -> timestamp (debounce)
+        self._save_debounce_timer = QTimer(self)
+        self._save_debounce_timer.setSingleShot(True)
+        self._save_debounce_timer.timeout.connect(self._flush_debounced_save)
 
         # Connect internal dispatch signals with QueuedConnection to guarantee execution on GUI thread
         self._req_play.connect(self._do_play_clip, Qt.ConnectionType.QueuedConnection)
@@ -174,7 +178,7 @@ class SoundboardEngine(QObject):
         for item in self.active_players:
             if target_device is not None:
                 item["audio"].setDevice(target_device)
-        self.save_config()
+        self.save_config(sync_hooks=False)
 
     def _resolve_target_device(self) -> Optional[QAudioDevice]:
         if not self.selected_device_name:
@@ -185,11 +189,19 @@ class SoundboardEngine(QObject):
         return QMediaDevices.defaultAudioOutput()
 
     def set_master_volume(self, volume: float):
-        """Updates master volume level (0.0 to 1.0)."""
+        """Updates master volume level (0.0 to 1.0) with debounced disk persistence."""
         self.master_volume = max(0.0, min(1.0, float(volume)))
         self._apply_volume_to_all_active()
         self.master_volume_changed.emit(self.master_volume)
-        self.save_config()
+        self._save_debounce_timer.start(250)
+
+    def _flush_debounced_save(self):
+        self.save_config(sync_hooks=False)
+
+    def flush_pending_save(self):
+        if hasattr(self, "_save_debounce_timer") and self._save_debounce_timer.isActive():
+            self._save_debounce_timer.stop()
+            self.save_config(sync_hooks=False)
 
     def set_muted(self, muted: bool):
         """Toggles global mute."""
@@ -282,6 +294,15 @@ class SoundboardEngine(QObject):
                 audio.setVolume(self.master_volume * 0.8)
                 player.setAudioOutput(audio)
                 player.setSource(QUrl.fromLocalFile(target_path))
+                pair = (player, audio)
+                self._fallback_chime_players.append(pair)
+                def _cleanup_chime(state, p=player, a=audio, item=pair):
+                    if state == QMediaPlayer.PlaybackState.StoppedState:
+                        if item in self._fallback_chime_players:
+                            self._fallback_chime_players.remove(item)
+                        p.deleteLater()
+                        a.deleteLater()
+                player.playbackStateChanged.connect(_cleanup_chime)
                 player.play()
             except Exception as e:
                 log_debug("SOUNDBOARD", f"Error playing direct chime: {e}")
@@ -503,7 +524,13 @@ class SoundboardEngine(QObject):
     # -------------------------------------------------------------
     # PERSISTENCE
     # -------------------------------------------------------------
-    def save_config(self):
+    def save_config(self, sync_hooks: bool = True):
+        try:
+            timer = self._save_debounce_timer
+        except (AttributeError, RuntimeError):
+            timer = None
+        if timer is not None and timer.isActive():
+            timer.stop()
         data = {
             "master_volume": self.master_volume,
             "exclusive_mode": self.exclusive_mode,
@@ -518,7 +545,8 @@ class SoundboardEngine(QObject):
                     json.dump(data, f, indent=2)
             except Exception as e:
                 print(f"[Soundboard] Could not save config to {path}: {e}")
-        self.sync_keyboard_hooks()
+        if sync_hooks:
+            self.sync_keyboard_hooks()
 
     def load_config(self):
         loaded_data = None

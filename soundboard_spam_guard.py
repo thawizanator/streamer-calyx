@@ -12,7 +12,7 @@ Escalation Ladder:
 """
 
 import time
-from typing import Dict, Tuple, List, Optional
+from typing import Dict, Tuple, List
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 
 
@@ -47,11 +47,10 @@ class SoundboardSpamGuard(QObject):
         # user_id -> count of clicks while already in cooldown
         self._cooldown_violations: Dict[str, int] = {}
 
-        # Maintenance timer for strike decay and cooldown cleanup (checks every 1s)
+        # Maintenance timer for strike decay and cooldown cleanup (starts lazily on first violation)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._check_decay)
-        self._timer.start()
 
     def check_trigger(self, user_id: str = "local_dock") -> Tuple[bool, str, float]:
         """
@@ -73,6 +72,8 @@ class SoundboardSpamGuard(QObject):
                 current_strikes = min(3, self._strikes.get(uid, 1) + 1)
                 self._strikes[uid] = current_strikes
                 self._last_violation_time[uid] = now
+                if not self._timer.isActive():
+                    self._timer.start()
                 if current_strikes == 2:
                     cooldown_dur = max(rem, 10.0)
                     self._cooldown_until[uid] = now + cooldown_dur
@@ -108,6 +109,8 @@ class SoundboardSpamGuard(QObject):
             current_strikes = self._strikes.get(uid, 0) + 1
             self._strikes[uid] = current_strikes
             self._last_violation_time[uid] = now
+            if not self._timer.isActive():
+                self._timer.start()
 
             if current_strikes == 1:
                 cooldown_dur = 5.0
@@ -158,6 +161,8 @@ class SoundboardSpamGuard(QObject):
         self._strikes.pop(uid, None)
         self._cooldown_until.pop(uid, None)
         self._last_violation_time.pop(uid, None)
+        if not self._last_violation_time and self._timer.isActive():
+            self._timer.stop()
         self.cooldown_ended.emit(uid)
 
     def _check_decay(self):
@@ -174,3 +179,6 @@ class SoundboardSpamGuard(QObject):
                 self._last_violation_time.pop(uid, None)
                 if had_strikes:
                     self.cooldown_ended.emit(uid)
+
+        if not self._last_violation_time and self._timer.isActive():
+            self._timer.stop()

@@ -45,10 +45,12 @@ class MomentsLogger(QObject):
         self.txt_path = os.path.join(session_dir, f"moments_{stamp}.txt")
         self.json_path = os.path.join(session_dir, f"moments_{stamp}.json")
         self.session_start_ts: float = time.time()
+        self._session_items: list[dict] = []
 
     def reset_session(self):
         """Starts a fresh timestamped moments log folder/file and resets the elapsed session clock."""
         self.session_start_ts = time.time()
+        self._session_items = []
         stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         session_dir = os.path.join(self.logs_dir, f"session_{stamp}")
         os.makedirs(session_dir, exist_ok=True)
@@ -86,17 +88,16 @@ class MomentsLogger(QObject):
         except Exception as e:
             log_debug("ERROR", f"Failed writing recording_moments.txt: {e}")
 
-        # 2. Append to recording_moments.json
+        # 2. Append to recording_moments.json (cached in memory to avoid O(N^2) re-reads)
         try:
-            items = []
-            if os.path.exists(self.json_path):
+            if not self._session_items and os.path.exists(self.json_path):
                 with open(self.json_path, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
                     if isinstance(loaded, list):
-                        items = loaded
-            items.append(entry)
+                        self._session_items = loaded
+            self._session_items.append(entry)
             with open(self.json_path, "w", encoding="utf-8") as f:
-                json.dump(items, f, indent=2)
+                json.dump(self._session_items, f, indent=2)
         except Exception as e:
             log_debug("ERROR", f"Failed writing recording_moments.json: {e}")
 

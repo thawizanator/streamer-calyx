@@ -4,17 +4,21 @@ import json
 from PyQt6.QtCore import QObject, QEvent, Qt
 from PyQt6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QGroupBox, QAbstractButton, QComboBox, QCheckBox, QSlider
+    QGroupBox, QAbstractButton, QCheckBox
 )
 import theme_manager
 
 
 _PLUGIN_HELP_ENTRIES: dict[str, dict[str, tuple[str, str]]] = {}
 _PLUGIN_TOOLTIPS: dict[str, dict[str, str]] = {}
+_PLUGIN_HELP_VERSION: int = 0
+_HELP_DB_CACHE_KEY = None
+_HELP_DB_CACHE_VAL = None
 
 
 def register_plugin_help(plugin_id: str, help_data: dict | None = None, tooltips_data: dict | None = None):
     """Registers optional per-plugin help.json and tooltips.json entries in memory."""
+    global _PLUGIN_HELP_VERSION
     if isinstance(help_data, dict):
         parsed: dict[str, tuple[str, str]] = {}
         for key, val in help_data.items():
@@ -24,6 +28,7 @@ def register_plugin_help(plugin_id: str, help_data: dict | None = None, tooltips
                 parsed[str(key).lower().strip()] = (str(key), val)
         if parsed:
             _PLUGIN_HELP_ENTRIES[plugin_id] = parsed
+            _PLUGIN_HELP_VERSION += 1
     if isinstance(tooltips_data, dict):
         clean_tips = {str(k).lower().strip(): str(v) for k, v in tooltips_data.items() if str(v).strip()}
         if clean_tips:
@@ -32,7 +37,9 @@ def register_plugin_help(plugin_id: str, help_data: dict | None = None, tooltips
 
 def unregister_plugin_help(plugin_id: str):
     """Removes a plugin's help and tooltip entries when unloaded."""
-    _PLUGIN_HELP_ENTRIES.pop(plugin_id, None)
+    global _PLUGIN_HELP_VERSION
+    if _PLUGIN_HELP_ENTRIES.pop(plugin_id, None) is not None:
+        _PLUGIN_HELP_VERSION += 1
     _PLUGIN_TOOLTIPS.pop(plugin_id, None)
 
 
@@ -63,8 +70,9 @@ def load_context_help_db() -> dict:
     Loads contextual help entries from external context_help.json files,
     merging user overrides in %APPDATA%\\StreamerCalyx\\context_help.json
     over the bundled context_help.json and built-in fallback dictionary.
+    Cached by file mtime and plugin-help version so Shift+Right-Click skips redundant JSON parses.
     """
-    merged = {k: (v[0], v[1]) for k, v in CONTEXT_HELP_DB.items()}
+    global _HELP_DB_CACHE_KEY, _HELP_DB_CACHE_VAL
     candidate_paths = []
     if getattr(sys, "frozen", False):
         exe_dir = os.path.dirname(sys.executable)
@@ -78,8 +86,19 @@ def load_context_help_db() -> dict:
     if appdata:
         candidate_paths.append(os.path.join(appdata, "StreamerCalyx", "context_help.json"))
 
+    sig_parts = []
     for path in candidate_paths:
-        if os.path.exists(path):
+        try:
+            sig_parts.append((path, os.path.getmtime(path)))
+        except OSError:
+            sig_parts.append((path, None))
+    cache_key = (_PLUGIN_HELP_VERSION, tuple(sig_parts))
+    if _HELP_DB_CACHE_VAL is not None and _HELP_DB_CACHE_KEY == cache_key:
+        return dict(_HELP_DB_CACHE_VAL)
+
+    merged = {k: (v[0], v[1]) for k, v in CONTEXT_HELP_DB.items()}
+    for path, mtime in sig_parts:
+        if mtime is not None:
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     data = json.load(f)
@@ -93,7 +112,9 @@ def load_context_help_db() -> dict:
                 pass
     for p_entries in _PLUGIN_HELP_ENTRIES.values():
         merged.update(p_entries)
-    return merged
+    _HELP_DB_CACHE_KEY = cache_key
+    _HELP_DB_CACHE_VAL = merged
+    return dict(merged)
 
 
 # Rich contextual help entries keyed by substring/keyword match on objectName, label, or tooltip

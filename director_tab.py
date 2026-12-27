@@ -1,27 +1,27 @@
 import os
 import sys
 import json
+import time
 import subprocess
 import webbrowser
-from typing import Optional, List, Dict, Any
-from PyQt6.QtCore import Qt, pyqtSignal, QSize, QTimer
+from typing import Optional, List, Dict
+from PyQt6.QtCore import Qt, QSize, QTimer
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit,
     QPushButton, QComboBox, QGroupBox, QListWidget, QListWidgetItem,
     QMessageBox, QDialog, QInputDialog, QColorDialog, QFormLayout, QScrollArea, QFrame,
-    QCheckBox, QTabWidget, QTabBar
+    QCheckBox, QTabWidget
 )
-from PyQt6.QtGui import QColor, QIcon
+from PyQt6.QtGui import QColor
 
 from director_panel import DirectorPanelWindow
-import theme_manager
 from debug_logger import log_debug
 
 from streamlabs_client import get_streamlabs_client
 from director_security import PasskeyManager, BouncerValidator
 from soundboard_spam_guard import SoundboardSpamGuard
 from soundboard_lan_bridge import SoundboardLANServer, SoundboardLANClient
-from typing import TYPE_CHECKING, Optional, Dict, Any
+from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from webrtc_p2p import WebRTCManager
 
@@ -2006,13 +2006,32 @@ class DirectorTab(QWidget):
 
         if self.soundboard_lan_server is None:
             self.soundboard_lan_server = SoundboardLANServer(engine=engine, spam_guard=self.spam_guard, port=server_port, parent=self)
-            self.soundboard_lan_server.start()
+            ok = self.soundboard_lan_server.start()
+            if ok:
+                self._lan_server_last_fail_port = None
+            else:
+                self._lan_server_last_fail_port = server_port
+                self._lan_server_last_fail_ts = time.monotonic()
         elif getattr(self.soundboard_lan_server, "port", None) != server_port:
             self.soundboard_lan_server.stop()
             self.soundboard_lan_server.port = server_port
-            self.soundboard_lan_server.start()
+            ok = self.soundboard_lan_server.start()
+            if ok:
+                self._lan_server_last_fail_port = None
+            else:
+                self._lan_server_last_fail_port = server_port
+                self._lan_server_last_fail_ts = time.monotonic()
         elif not self.soundboard_lan_server.is_listening():
-            self.soundboard_lan_server.start()
+            last_port = getattr(self, "_lan_server_last_fail_port", None)
+            last_ts = getattr(self, "_lan_server_last_fail_ts", 0.0)
+            if last_port == server_port and (time.monotonic() - last_ts) < 5.0:
+                return
+            ok = self.soundboard_lan_server.start()
+            if ok:
+                self._lan_server_last_fail_port = None
+            else:
+                self._lan_server_last_fail_port = server_port
+                self._lan_server_last_fail_ts = time.monotonic()
 
     def _ensure_lan_soundboard_client(self):
         """Initializes and connects the Soundboard LAN Bridge client on the Director rig."""
@@ -2716,19 +2735,6 @@ class DirectorTab(QWidget):
             if self._browser_proc.poll() is None:
                 log_debug("DIRECTOR", "Stream browser process is already running, skipping duplicate launch")
                 return
-
-        screens = QApplication.screens()
-        idx = target_mon if 0 <= target_mon < len(screens) else 0
-        screen = screens[idx] if screens else None
-
-        if screen:
-            geo = screen.geometry()
-            pos_x = geo.x()
-            pos_y = geo.y()
-            win_w = geo.width()
-            win_h = max(300, dock_top_y - pos_y)
-        else:
-            pos_x, pos_y, win_w, win_h = 0, 0, 1360, 546
 
         if hasattr(self, "chk_app_mode") and self.chk_app_mode.isChecked():
             browser_exe = self._find_chromium_browser()

@@ -36,7 +36,7 @@ if sys.platform == "win32":
 os.environ["QT_QPA_PLATFORM"] = "windows:dpiawareness=-1"
 
 # Import components from our other local workspace files
-from updater import CURRENT_VERSION, BUILD_COMMIT, get_build_commit, get_full_version_string, UpdateCheckWorker, DownloadWorker, apply_update_and_restart
+from updater import CURRENT_VERSION, get_full_version_string, UpdateCheckWorker, DownloadWorker, apply_update_and_restart
 
 # Ensure Windows Taskbar displays the application icon instead of Python's default icon
 if sys.platform == "win32":
@@ -50,11 +50,12 @@ if sys.platform == "win32":
 from PyQt6.QtCore import Qt, QObject, QEvent, pyqtSignal, QTimer
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QSystemTrayIcon, QMenu, 
                              QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, 
-                             QMessageBox, QDialog, QPushButton)
-from PyQt6.QtGui import QPainter, QPen, QColor, QIcon, QAction, QPixmap, QCursor
+                             QMessageBox, QDialog, QPushButton, QSlider, QDial,
+                             QComboBox, QAbstractSpinBox, QAbstractScrollArea)
+from PyQt6.QtGui import QPainter, QColor, QAction, QCursor
 
 from twitch_worker import TwitchCommandWorker
-from settings_ui import SettingsWindow, SPEED_MAPPING, normalize_hotkey, format_hotkey_display, ICON_PATH, get_app_icon
+from settings_ui import SettingsWindow, SPEED_MAPPING, normalize_hotkey, format_hotkey_display, get_app_icon
 import theme_manager
 from chronos_engine import ChronosEngine
 from cycler_engine import CyclerEngine
@@ -86,7 +87,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 LOCAL_CONFIG_FILE = os.path.join(SCRIPT_DIR, "config.json")
 LOCK_FILE = os.path.join(APP_DIR, "app.lock")
 lock_file_handle = None
-from debug_logger import init_debug_logger, set_debug_mode, is_debug_mode, get_debug_log_path, log_debug, install_crash_handler
+from debug_logger import init_debug_logger, set_debug_mode, log_debug, install_crash_handler
 init_debug_logger(DEBUG_LOG_FILE, False)
 install_crash_handler()
 
@@ -161,7 +162,16 @@ def set_autostart_registry(enable: bool) -> bool:
             if getattr(sys, "frozen", False):
                 exe_path = f'"{sys.executable}"'
             else:
-                exe_path = f'"{sys.executable}" "{os.path.abspath(sys.argv[0])}"'
+                script_arg = sys.argv[0] if sys.argv else ""
+                if (
+                    script_arg in ("", "-", "-c")
+                    or not os.path.isfile(script_arg)
+                    or os.path.basename(script_arg).lower() != "main.py"
+                ):
+                    log_debug("SYSTEM", f"Skipped updating Windows startup registry key for non-app script arg: '{script_arg}'")
+                    winreg.CloseKey(key)
+                    return False
+                exe_path = f'"{sys.executable}" "{os.path.abspath(script_arg)}"'
             winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, exe_path)
             log_debug("SYSTEM", f"Set Windows startup registry key to: {exe_path}")
         else:
@@ -550,8 +560,12 @@ class RedBorderOverlay(QMainWindow):
                         if hasattr(self, "moments_logger") and self.moments_logger:
                             self.moments_logger.reset_session()
                         self.ifttt_engine.fire_trigger("stream_started")
+                        if hasattr(self, "plugin_manager") and self.plugin_manager:
+                            self.plugin_manager.dispatch_event("stream_started", {"source": "slobs", "status": s})
                     elif s in ("offline", "ended"):
                         self.ifttt_engine.fire_trigger("stream_ended")
+                        if hasattr(self, "plugin_manager") and self.plugin_manager:
+                            self.plugin_manager.dispatch_event("stream_ended", {"source": "slobs", "status": s})
                 slobs_cli.streaming_status_changed.connect(_on_slobs_stream_state)
             if hasattr(slobs_cli, "recording_status_changed"):
                 def _on_slobs_rec_state(st):
@@ -1892,7 +1906,7 @@ class RedBorderOverlay(QMainWindow):
         if hasattr(self.settings_window, "tab_director"):
             self.settings_window.tab_director.refresh_monitors_list()
         if hasattr(self.settings_window, "tab_audio"):
-            self.settings_window.tab_audio.refresh_devices()
+            self.settings_window.tab_audio.refresh_devices(force=False)
         self.settings_window.show()
         self.settings_window.raise_()
         self.settings_window.activateWindow()
@@ -1909,6 +1923,11 @@ class RedBorderOverlay(QMainWindow):
 
     def close_application(self):
         global lock_file_handle
+        if hasattr(self, "soundboard_engine") and self.soundboard_engine and hasattr(self.soundboard_engine, "flush_pending_save"):
+            try:
+                self.soundboard_engine.flush_pending_save()
+            except Exception:
+                pass
         if hasattr(self, "auto_clip_engine") and self.auto_clip_engine:
             try:
                 self.auto_clip_engine.stop_monitoring()
@@ -1959,10 +1978,10 @@ class RedBorderOverlay(QMainWindow):
 
 class WheelScrollGuard(QObject):
     """Global Mouse-Wheel Guard: ignore wheel events on unfocused inputs/sliders/dropdowns and forward to parent scroll area."""
+    _WHEEL_EVENT = QEvent.Type.Wheel
 
     @staticmethod
     def _forward_to_scroll_area(obj, event):
-        from PyQt6.QtWidgets import QAbstractScrollArea
         event.ignore()
         p = obj.parentWidget() if hasattr(obj, "parentWidget") else None
         while p is not None:
@@ -1972,47 +1991,39 @@ class WheelScrollGuard(QObject):
             p = p.parentWidget()
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Wheel:
-            from PyQt6.QtWidgets import QWidget, QSlider, QDial, QComboBox, QAbstractSpinBox
-            if not isinstance(obj, QWidget):
-                return False
-            if isinstance(obj, QComboBox):
-                popup_open = bool(obj.view() and obj.view().isVisible())
-                if not popup_open:
-                    self._forward_to_scroll_area(obj, event)
+        if event.type() != self._WHEEL_EVENT:
+            return False
+        if not isinstance(obj, QWidget):
+            return False
+        if isinstance(obj, QComboBox):
+            popup_open = bool(obj.view() and obj.view().isVisible())
+            if not popup_open:
+                self._forward_to_scroll_area(obj, event)
+                return True
+        elif isinstance(obj, (QSlider, QDial)):
+            if obj.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
+                obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            if not obj.hasFocus():
+                self._forward_to_scroll_area(obj, event)
+                return True
+        else:
+            spin_target = None
+            if isinstance(obj, QAbstractSpinBox):
+                spin_target = obj
+            elif obj is not None and isinstance(obj.parentWidget(), QAbstractSpinBox):
+                spin_target = obj.parentWidget()
+            if spin_target is not None:
+                if spin_target.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
+                    spin_target.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+                le = spin_target.lineEdit() if hasattr(spin_target, "lineEdit") else None
+                is_focused = spin_target.hasFocus() or obj.hasFocus() or bool(le and le.hasFocus())
+                if not is_focused:
+                    self._forward_to_scroll_area(spin_target, event)
                     return True
-            elif isinstance(obj, (QSlider, QDial)):
-                if obj.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
-                    obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                if not obj.hasFocus():
-                    self._forward_to_scroll_area(obj, event)
-                    return True
-            else:
-                spin_target = None
-                if isinstance(obj, QAbstractSpinBox):
-                    spin_target = obj
-                elif obj is not None and isinstance(obj.parentWidget(), QAbstractSpinBox):
-                    spin_target = obj.parentWidget()
-                if spin_target is not None:
-                    if spin_target.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.WheelFocus):
-                        spin_target.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-                    le = spin_target.lineEdit() if hasattr(spin_target, "lineEdit") else None
-                    is_focused = spin_target.hasFocus() or obj.hasFocus() or bool(le and le.hasFocus())
-                    if not is_focused:
-                        self._forward_to_scroll_area(spin_target, event)
-                        return True
         return False
 
 
 if __name__ == '__main__':
-    # Ensure Windows Taskbar displays the application icon instead of Python's default icon
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("thawizanator.streamercalyx.app")
-        except Exception:
-            pass
-
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
     app.setWindowIcon(get_app_icon())

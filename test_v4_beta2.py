@@ -1175,7 +1175,17 @@ class TestAutoClipAndVaultFeatures(unittest.TestCase):
             ov.deorbit_engine._timer.stop()
 
             with patch("deorbit_engine.QTimer.singleShot") as mock_single:
+                sl.stop_recording_if_active.return_value = False
                 ov.deorbit_engine._complete_deorbit()
+                mock_single.assert_called_once_with(1500, sl.shutdown_broadcast_app)
+
+            with patch("deorbit_engine.QTimer.singleShot") as mock_single:
+                sl.stop_recording_if_active.return_value = True
+                ov.deorbit_engine._complete_deorbit()
+                self.assertEqual(mock_single.call_args[0][0], 800)
+                finish_cb = mock_single.call_args[0][1]
+                mock_single.reset_mock()
+                finish_cb()
                 mock_single.assert_called_once_with(1500, sl.shutdown_broadcast_app)
         finally:
             tab.deleteLater()

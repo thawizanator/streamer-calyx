@@ -18,10 +18,21 @@ class AboutTab(QWidget):
     def __init__(self, main_win, parent=None):
         super().__init__(parent)
         self.main_win = main_win
+        self._built = False
+        self._root_layout = QVBoxLayout(self)
+        self._root_layout.setContentsMargins(12, 8, 12, 8)
+        self._root_layout.setSpacing(8)
 
-        root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(12, 8, 12, 8)
-        root_layout.setSpacing(8)
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._built:
+            self._build_ui()
+
+    def _build_ui(self):
+        if self._built:
+            return
+        self._built = True
+        root_layout = self._root_layout
 
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
@@ -157,7 +168,7 @@ class AboutTab(QWidget):
             ("Update Channel:", f"<b>{getattr(self.main_win.overlay, 'update_channel', 'stable').capitalize()}</b>", "Active release discovery channel."),
             ("Code Signature:", "<span style='color: #22c55e;'><b>✓ DigiCert Authenticode EV (SHA-256)</b></span>", "Hardware cryptographic EV token signature verified with RFC 3161 timestamps."),
             ("Python Runtime:", f"{platform.python_version()} ({platform.architecture()[0]})", "Active Python runtime environment."),
-            ("Operating System:", f"{platform.platform()}", "Host Windows OS version."),
+            ("Operating System:", f"{platform.system()} {platform.release()} ({platform.version()})", "Host Windows OS version."),
             ("AppData Location:", f"<code>%APPDATA%\\StreamerCalyx</code>", "Local user configuration and log directory.")
         ]
 

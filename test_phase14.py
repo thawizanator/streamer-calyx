@@ -88,7 +88,7 @@ def run_tests():
         tab = PluginsTab(None, pm)
         assert tab.grp_list is not None
         assert tab.grp_catalog is not None
-        assert tab.tbl_catalog.columnCount() == 6
+        assert tab.tbl_catalog.columnCount() == 9
         assert tab.tbl_catalog.rowCount() >= 5
 
         # 6. Cross-Plugin & Host Service Bus + Scoped Permissions checks

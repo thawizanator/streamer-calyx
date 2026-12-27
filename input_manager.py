@@ -5,12 +5,10 @@ and Gamepads (Xbox, PowerA, PlayStation, and standard XInput controllers).
 """
 
 import sys
-import os
 import time
-import json
 import ctypes
 from ctypes import wintypes, WINFUNCTYPE
-from PyQt6.QtCore import QObject, QThread, pyqtSignal, QTimer, QCoreApplication, QAbstractNativeEventFilter
+from PyQt6.QtCore import QObject, QThread, pyqtSignal, QCoreApplication, QAbstractNativeEventFilter
 from debug_logger import log_debug
 
 # Windows User32 for mouse and keyboard modifier polling
@@ -362,6 +360,8 @@ class PeripheralWorker(QThread):
         super().__init__(parent)
         self._running = True
         self._bindings = {}  # action_id -> dict(device, binding, hold, enabled)
+        self._gamepad_bindings = []
+        self._mouse_bindings = []
         
         # State tracking for gamepads
         self._last_gamepad_state = {}     # slot -> set(buttons)
@@ -391,7 +391,25 @@ class PeripheralWorker(QThread):
     def update_bindings(self, bindings):
         """Thread-safe update of active bindings."""
         bmap = dict(bindings)
+        gamepad_bindings = []
+        mouse_bindings = []
+        for action_id, b_info in bmap.items():
+            if not b_info.get("enabled", True):
+                continue
+            device = b_info.get("device")
+            if device not in ("gamepad", "mouse"):
+                continue
+            target_chord = normalize_chord(b_info.get("binding", "").split("+"))
+            if not target_chord:
+                continue
+            entry = (action_id, target_chord, float(b_info.get("hold", 0.0)))
+            if device == "gamepad":
+                gamepad_bindings.append(entry)
+            else:
+                mouse_bindings.append(entry)
         self._bindings = bmap
+        self._gamepad_bindings = gamepad_bindings
+        self._mouse_bindings = mouse_bindings
         self._has_mouse_bindings = any(
             b.get("enabled", True) and b.get("device") == "mouse"
             for b in bmap.values()
@@ -516,7 +534,6 @@ class PeripheralWorker(QThread):
             self._hud_tick = (self._hud_tick + 1) % 60000
 
     def _process_gamepad_inputs(self, slot, chord, now):
-        last_chord = self._last_gamepad_state.get(slot, "")
         self._last_gamepad_state[slot] = chord
 
         if not chord:
@@ -536,23 +553,13 @@ class PeripheralWorker(QThread):
         is_chord_gesture = self._gamepad_chord_active.get(slot, False)
 
         # Check all matching bindings for gamepads
-        for action_id, b_info in self._bindings.items():
-            if not b_info.get("enabled", True):
-                continue
-            if b_info.get("device") != "gamepad":
-                continue
-
-            target_chord = normalize_chord(b_info.get("binding", "").split("+"))
-            if not target_chord:
-                continue
-
+        for action_id, target_chord, hold_thresh in self._gamepad_bindings:
             # Shield single-button bindings if releasing from a chord gesture
             if is_chord_gesture and ("+" not in target_chord):
                 continue
 
             # Does current controller state match the target chord?
             if chord == target_chord:
-                hold_thresh = float(b_info.get("hold", 0.0))
                 tracker_key = (slot, target_chord)
 
                 if tracker_key not in self._gamepad_press_time:
@@ -575,22 +582,12 @@ class PeripheralWorker(QThread):
         if "+" in chord:
             self._mouse_chord_active = True
 
-        for action_id, b_info in self._bindings.items():
-            if not b_info.get("enabled", True):
-                continue
-            if b_info.get("device") != "mouse":
-                continue
-
-            target_chord = normalize_chord(b_info.get("binding", "").split("+"))
-            if not target_chord:
-                continue
-
+        for action_id, target_chord, hold_thresh in self._mouse_bindings:
             # Shield single-button bindings if releasing from a chord gesture
             if self._mouse_chord_active and ("+" not in target_chord):
                 continue
 
             if chord == target_chord:
-                hold_thresh = float(b_info.get("hold", 0.0))
                 if target_chord not in self._mouse_press_time:
                     self._mouse_press_time[target_chord] = now
 
@@ -653,6 +650,7 @@ class InputManager(QObject):
         self._last_trigger_times = {} # action_id -> timestamp for debounce
         self._dynamic_actions = []    # plugin-registered action defs
         self._dynamic_callbacks = {}  # action_id -> callable
+        self._hooks_dirty = True
         
         # Initialize background worker for mouse & gamepad
         self.worker = PeripheralWorker()
@@ -792,12 +790,14 @@ class InputManager(QObject):
 
     def set_binding(self, action_id, device, binding_str, hold=0.0, enabled=True):
         """Updates a single binding, rebinding keyboard hooks and notifying worker."""
-        self.bindings[action_id] = {
+        new_entry = {
             "device": device,
             "binding": binding_str,
             "hold": float(hold),
             "enabled": bool(enabled)
         }
+        old_entry = self.bindings.get(action_id)
+        self.bindings[action_id] = new_entry
         if action_id == "primary_overlay" and self.overlay:
             if device == "keyboard" and hasattr(self.overlay, "activation_hotkey"):
                 self.overlay.activation_hotkey = binding_str
@@ -811,6 +811,9 @@ class InputManager(QObject):
                         self.overlay.twitch_macros[idx]["hotkey"] = binding_str
             except Exception:
                 pass
+
+        if not self._hooks_dirty and old_entry == new_entry:
+            return
 
         self._sync_keyboard_hooks()
         self.worker.update_bindings(self.bindings)
@@ -948,6 +951,7 @@ class InputManager(QObject):
                 log_debug("INPUT_ERR", f"Unsupported Win32 hotkey chord '{k_str}' for {action_id} (skipped to avoid WH_KEYBOARD_LL hook)")
             else:
                 log_debug("INPUT", f"Deferred non-Windows global hotkey '{k_str}' for {action_id}")
+        self._hooks_dirty = False
 
     def _on_keyboard_triggered(self, action_id, key_name):
         now = time.time()
@@ -978,6 +982,7 @@ class InputManager(QObject):
                     except Exception:
                         pass
         self.bound_keyboard_hooks.clear()
+        self._hooks_dirty = True
 
     def _on_peripheral_action(self, action_id):
         """Dispatches action triggered by mouse or gamepad."""

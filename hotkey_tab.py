@@ -4,15 +4,11 @@ Provides master shortcut management, real-time controller visualizer HUD,
 multi-device recording (Keyboard, Mouse, Gamepad), and conflict detection.
 """
 
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QComboBox,
-    QCheckBox, QDialog, QGroupBox, QScrollArea, QFrame, QMessageBox
+    QComboBox, QDialog, QScrollArea, QFrame, QMessageBox
 )
-from PyQt6.QtGui import QColor, QFont
-
-from input_manager import InputManager, normalize_chord
 
 
 ACTION_DESCRIPTIONS = {
@@ -81,10 +77,6 @@ class ControllerVisualizerWidget(QFrame):
         self.lbl_slot_info.setStyleSheet("font-size: 11px; color: #71717a;")
         hdr_row.addWidget(self.lbl_slot_info)
         layout.addLayout(hdr_row)
-
-        # Button badges grid
-        btn_grid = QHBoxLayout()
-        btn_grid.setSpacing(6)
 
         self.badge_widgets = {}
         self._last_connected = None
@@ -811,11 +803,18 @@ class HotkeysTab(QWidget):
         self.scroll_area.setWidget(self.cards_container)
         layout.addWidget(self.scroll_area)
 
-        # Populate cards
-        self.populate_table()
+        # Defer card construction until the tab is actually shown (or forced)
+        self._populated = False
+        self._needs_refresh = True
 
         if self.input_mgr and hasattr(self.input_mgr, "binding_changed"):
             self.input_mgr.binding_changed.connect(self._on_external_binding_changed)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._populated or self._needs_refresh:
+            self.populate_table(force=True)
+            self.set_role_profile(self._role_profile, self._director_subrole)
 
     def _on_external_binding_changed(self, action_id: str):
         """Syncs card UI immediately when a binding is changed from another tab."""
@@ -843,9 +842,12 @@ class HotkeysTab(QWidget):
         except Exception:
             pass
 
-    def populate_table(self):
-        """Fills or refreshes all hotkey cards."""
+    def populate_table(self, force: bool = False):
+        """Fills or refreshes all hotkey cards (lazily skipped while hidden until first show)."""
         if not self.input_mgr:
+            return
+        if not force and not getattr(self, "_populated", False) and not self.isVisible():
+            self._needs_refresh = True
             return
 
         actions = self.input_mgr.get_action_definitions() if hasattr(self.input_mgr, "get_action_definitions") else self.input_mgr.ACTION_DEFINITIONS
@@ -863,6 +865,8 @@ class HotkeysTab(QWidget):
                         "enabled": True
                     })
                     self.cards[act_id].update_binding_info(b_info)
+            self._populated = True
+            self._needs_refresh = False
             return
 
         # Build card widgets (first time or when plugin actions changed)
@@ -885,6 +889,8 @@ class HotkeysTab(QWidget):
             self.cards_layout.addWidget(card)
 
         self.cards_layout.addStretch()
+        self._populated = True
+        self._needs_refresh = False
         self._on_filter_changed(self.combo_filter.currentText())
 
     def _is_action_visible_for_role(self, action_id: str) -> bool:

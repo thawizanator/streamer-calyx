@@ -746,11 +746,17 @@ class StreamLaunchTab(QWidget):
         else:
             self.lbl_chk_discord.setText("• 💬 Discord Going-Live Webhook: <span style='color: #71717a;'>Not Configured</span>")
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh_telemetry()
+
     def refresh_telemetry(self):
         """Polls active hardware, pipe, and account states."""
         try:
             # 1. SLOBS Status & Broadcast Watchdog
             connected = self.slobs_client.is_connected()
+            if not self.isVisible() and not self._is_live and not connected:
+                return
             if connected:
                 self.lbl_chk_slobs.setText("• 📡 Streamlabs Desktop: <b style='color: #22c55e;'>Connected (Live Pipe)</b>")
                 sc_name = getattr(self.slobs_client, "_active_scene_name", "") or "Active"

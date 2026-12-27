@@ -12,16 +12,14 @@ Transparently presents the Beta Diagnostic Policy to the user:
 """
 
 import os
-import platform
 from PyQt6.QtCore import Qt, QObject, QEvent
 from PyQt6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QScrollArea, QCheckBox, QApplication, QAbstractButton, QComboBox
+    QFrame, QScrollArea, QCheckBox, QAbstractButton, QComboBox
 )
 from PyQt6.QtGui import QIcon
 
-from updater import get_full_version_string
-from debug_logger import log_debug, get_logs_dir, is_beta_build
+from debug_logger import log_debug, get_logs_dir
 
 def get_app_icon():
     try:
@@ -40,25 +38,27 @@ class UIActionTelemetryFilter(QObject):
     Operates safely in user-space without any system hooks, API scraping, or keystroke
     interception, guaranteeing complete cleanliness for Windows Defender and AV engines.
     """
+    _MOUSE_RELEASE = QEvent.Type.MouseButtonRelease
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._last_event_time = 0
 
     def eventFilter(self, watched, event):
+        if event.type() != self._MOUSE_RELEASE:
+            return False
         try:
-            if event.type() == QEvent.Type.MouseButtonRelease:
-                if isinstance(watched, QAbstractButton):
-                    txt = watched.text().replace("\n", " ").strip()
-                    obj_name = watched.objectName() or "unnamed"
-                    cls_name = watched.__class__.__name__
-                    if txt or obj_name != "unnamed":
-                        log_debug("UI_ACTION", f"Button Click: '{txt}' [{cls_name}#{obj_name}]")
-                elif isinstance(watched, QComboBox):
-                    obj_name = watched.objectName() or "unnamed"
-                    log_debug("UI_ACTION", f"ComboBox Click: [{obj_name}] Current: '{watched.currentText()}'")
+            if isinstance(watched, QAbstractButton):
+                txt = watched.text().replace("\n", " ").strip()
+                obj_name = watched.objectName() or "unnamed"
+                cls_name = watched.__class__.__name__
+                if txt or obj_name != "unnamed":
+                    log_debug("UI_ACTION", f"Button Click: '{txt}' [{cls_name}#{obj_name}]")
+            elif isinstance(watched, QComboBox):
+                obj_name = watched.objectName() or "unnamed"
+                log_debug("UI_ACTION", f"ComboBox Click: [{obj_name}] Current: '{watched.currentText()}'")
         except Exception:
             pass
-        return super().eventFilter(watched, event)
+        return False
 
 
 class BetaTelemetryDialog(QDialog):

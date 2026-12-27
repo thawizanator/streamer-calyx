@@ -12,8 +12,6 @@ from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, R
 from debug_logger import log_debug
 from director_security import compute_dtls_sas, extract_dtls_fingerprint
 
-import ssl
-
 ALLOWED_DATACHANNEL_LABELS = frozenset({"stream-director"})
 MAX_DATACHANNEL_MESSAGE_BYTES = 65536
 MAX_DATACHANNEL_MSGS_PER_SEC = 60
@@ -140,7 +138,8 @@ class WebRTCManager(QThread):
         self._signaling_active = False
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._cancel_tasks)
-        self.wait(2000)
+        if QThread.currentThread() is not self:
+            self.wait(2000)
 
     def _cancel_tasks(self):
         if not self._loop or self._loop.is_closed():

@@ -197,6 +197,17 @@ class DiscordVUMeterWidget(QWidget):
       - Red:    Full peak trigger event
     Includes live bouncing bar, moving average baseline marker, and trigger threshold marker.
     """
+    _BG_COLOR = QColor("#18181b")
+    _RED_LIT = QColor("#ef4444")
+    _RED_DIM = QColor("#450a0a")
+    _ORANGE_LIT = QColor("#f97316")
+    _ORANGE_DIM = QColor("#431407")
+    _YELLOW_LIT = QColor("#eab308")
+    _YELLOW_DIM = QColor("#422006")
+    _GREEN_LIT = QColor("#22c55e")
+    _GREEN_DIM = QColor("#052e16")
+    _BASE_PEN = QPen(QColor("#38bdf8"), 2, Qt.PenStyle.DashLine)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(36)
@@ -211,7 +222,11 @@ class DiscordVUMeterWidget(QWidget):
         self._decay_timer = QTimer(self)
         self._decay_timer.setInterval(25)
         self._decay_timer.timeout.connect(self._on_decay_tick)
-        self._decay_timer.start()
+
+    def hideEvent(self, event):
+        if self._decay_timer.isActive():
+            self._decay_timer.stop()
+        super().hideEvent(event)
 
     def update_meter(self, level: float, zone: int, baseline: float, threshold: float):
         self.current_level = max(0.0, min(1.0, level))
@@ -220,12 +235,19 @@ class DiscordVUMeterWidget(QWidget):
         self.threshold = threshold
         if self.current_level > self.display_level:
             self.display_level = self.current_level
-        self.update()
+        if self.isVisible():
+            self.update()
+            if self.display_level > self.current_level and not self._decay_timer.isActive():
+                self._decay_timer.start()
 
     def _on_decay_tick(self):
-        if self.display_level > self.current_level:
-            self.display_level = max(self.current_level, self.display_level - 0.04)
-            self.update()
+        if not self.isVisible() or self.display_level <= self.current_level:
+            self._decay_timer.stop()
+            return
+        self.display_level = max(self.current_level, self.display_level - 0.04)
+        self.update()
+        if self.display_level <= self.current_level:
+            self._decay_timer.stop()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -237,7 +259,7 @@ class DiscordVUMeterWidget(QWidget):
         bar_y = (h - bar_h) // 2
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#18181b"))
+        painter.setBrush(self._BG_COLOR)
         painter.drawRoundedRect(0, bar_y, w, bar_h, 4, 4)
 
         num_segments = 40
@@ -255,19 +277,19 @@ class DiscordVUMeterWidget(QWidget):
             is_lit = i < lit_segments
 
             if i >= thresh_seg:
-                color = QColor("#ef4444") if is_lit else QColor("#450a0a")
+                color = self._RED_LIT if is_lit else self._RED_DIM
             elif i >= orange_seg:
-                color = QColor("#f97316") if is_lit else QColor("#431407")
+                color = self._ORANGE_LIT if is_lit else self._ORANGE_DIM
             elif i >= yellow_seg:
-                color = QColor("#eab308") if is_lit else QColor("#422006")
+                color = self._YELLOW_LIT if is_lit else self._YELLOW_DIM
             else:
-                color = QColor("#22c55e") if is_lit else QColor("#052e16")
+                color = self._GREEN_LIT if is_lit else self._GREEN_DIM
 
             painter.setBrush(color)
             painter.drawRoundedRect(QRectF(seg_x, bar_y + 2, seg_w, bar_h - 4), 2, 2)
 
         base_x = self.baseline * w
-        painter.setPen(QPen(QColor("#38bdf8"), 2, Qt.PenStyle.DashLine))
+        painter.setPen(self._BASE_PEN)
         painter.drawLine(int(base_x), bar_y - 2, int(base_x), bar_y + bar_h + 2)
 
         thresh_x = self.threshold * w

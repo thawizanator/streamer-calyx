@@ -5,13 +5,81 @@ import datetime
 import traceback
 import platform
 import faulthandler
+import threading
+import atexit
+
+_IS_BETA_BUILD = None
 
 def is_beta_build() -> bool:
+    global _IS_BETA_BUILD
+    if _IS_BETA_BUILD is not None:
+        return _IS_BETA_BUILD
     try:
         from updater import CURRENT_VERSION
-        return "beta" in CURRENT_VERSION.lower()
+        _IS_BETA_BUILD = "beta" in CURRENT_VERSION.lower()
+        return _IS_BETA_BUILD
     except Exception:
         return False
+
+_ALWAYS_LOG_CATEGORIES = frozenset({
+    "SYSTEM", "DIRECTOR", "CRASH", "UPDATER", "HOTKEY", "LAN_SOUND_SERVER",
+    "LAN_SOUND_CLIENT", "SOUNDBOARD", "WEBRTC", "HOST_BOUNCER", "BOUNCER",
+    "AUTOCLIP", "UI_ACTION"
+})
+_LOG_LOCK = threading.Lock()
+_debug_fh = None
+_debug_fh_path = None
+_mirror_fh = None
+_mirror_fh_path = None
+
+def _close_log_handles():
+    global _debug_fh, _debug_fh_path, _mirror_fh, _mirror_fh_path
+    with _LOG_LOCK:
+        for fh in (_debug_fh, _mirror_fh):
+            if fh is not None:
+                try:
+                    fh.flush()
+                    fh.close()
+                except Exception:
+                    pass
+        _debug_fh = None
+        _debug_fh_path = None
+        _mirror_fh = None
+        _mirror_fh_path = None
+
+def flush_logs():
+    with _LOG_LOCK:
+        for fh in (_debug_fh, _mirror_fh):
+            if fh is not None:
+                try:
+                    fh.flush()
+                except Exception:
+                    pass
+
+atexit.register(_close_log_handles)
+
+def _write_log_handle(is_mirror: bool, target_path: str, text: str):
+    global _debug_fh, _debug_fh_path, _mirror_fh, _mirror_fh_path
+    if is_mirror:
+        if _mirror_fh is None or _mirror_fh_path != target_path or _mirror_fh.closed:
+            if _mirror_fh is not None:
+                try:
+                    _mirror_fh.close()
+                except Exception:
+                    pass
+            _mirror_fh = open(target_path, "a", encoding="utf-8", buffering=1)
+            _mirror_fh_path = target_path
+        _mirror_fh.write(text)
+    else:
+        if _debug_fh is None or _debug_fh_path != target_path or _debug_fh.closed:
+            if _debug_fh is not None:
+                try:
+                    _debug_fh.close()
+                except Exception:
+                    pass
+            _debug_fh = open(target_path, "a", encoding="utf-8", buffering=1)
+            _debug_fh_path = target_path
+        _debug_fh.write(text)
 
 DEBUG_MODE = is_beta_build()
 DEBUG_LOG_FILE = None
@@ -145,19 +213,15 @@ def log_debug(category, message):
         log_line = f"[{timestamp}] [{category.upper()}] {message}\n"
         print(log_line.strip())
 
-        should_log = (DEBUG_MODE or is_beta_build() or category.upper() in (
-            "SYSTEM", "DIRECTOR", "CRASH", "UPDATER", "HOTKEY", "LAN_SOUND_SERVER",
-            "LAN_SOUND_CLIENT", "SOUNDBOARD", "WEBRTC", "HOST_BOUNCER", "BOUNCER",
-            "AUTOCLIP", "UI_ACTION"
-        ))
+        cat_upper = category.upper()
+        should_log = (DEBUG_MODE or is_beta_build() or cat_upper in _ALWAYS_LOG_CATEGORIES)
 
-        if should_log:
-            if DEBUG_LOG_FILE:
-                with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
-                    f.write(log_line)
-            if MIRROR_LOG_FILE:
-                with open(MIRROR_LOG_FILE, "a", encoding="utf-8") as f:
-                    f.write(log_line)
+        if should_log and (DEBUG_LOG_FILE or MIRROR_LOG_FILE):
+            with _LOG_LOCK:
+                if DEBUG_LOG_FILE:
+                    _write_log_handle(False, DEBUG_LOG_FILE, log_line)
+                if MIRROR_LOG_FILE:
+                    _write_log_handle(True, MIRROR_LOG_FILE, log_line)
     except Exception:
         pass
 
@@ -185,8 +249,9 @@ Thread: {thread_name or 'MainThread'}
         # Also log to debug.txt if enabled
         log_debug("CRASH", f"Unhandled exception: {exctype.__name__}: {value}")
         if DEBUG_LOG_FILE:
-            with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(header)
+            with _LOG_LOCK:
+                _write_log_handle(False, DEBUG_LOG_FILE, header)
+        flush_logs()
                 
         # Show error dialog if possible (skipped during automated testing)
         if os.environ.get("STREAMER_CALYX_HEADLESS") == "1" or os.environ.get("STREAMER_CALYX_TEST") == "1":
