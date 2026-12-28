@@ -46,7 +46,7 @@ class AgentBrainTab(QWidget):
         root.setSpacing(10)
 
         # ---- Top Banner: Goal Progress + Strategy Posture ----
-        banner = QGroupBox("🎯 Goal & Strategy Posture")
+        banner = QGroupBox("🎯 Adaptive Tuning Progress")
         b_lay = QVBoxLayout(banner)
         b_lay.setContentsMargins(10, 8, 10, 10)
         b_lay.setSpacing(6)
@@ -83,8 +83,8 @@ class AgentBrainTab(QWidget):
         body = QHBoxLayout()
         body.setSpacing(10)
 
-        # Main Column: How I Learned
-        grp_feed = QGroupBox("🧠 How I Learned (Recent Events)")
+        # Main Column: Adjustment History
+        grp_feed = QGroupBox("📝 Adjustment History (Local Only)")
         f_lay = QVBoxLayout(grp_feed)
         f_lay.setContentsMargins(8, 8, 8, 8)
         f_lay.setSpacing(6)
@@ -111,8 +111,8 @@ class AgentBrainTab(QWidget):
         f_lay.addWidget(feed_scroll, 1)
         body.addWidget(grp_feed, 3)
 
-        # Side Column: Active Knowledge Base
-        grp_kb = QGroupBox("📚 Active Knowledge Base")
+        # Side Column: Saved Tuning Preferences
+        grp_kb = QGroupBox("🎚️ Saved Tuning Preferences")
         k_lay = QVBoxLayout(grp_kb)
         k_lay.setContentsMargins(8, 8, 8, 8)
         k_lay.setSpacing(6)
@@ -168,7 +168,7 @@ class AgentBrainTab(QWidget):
         self._clear_layout(self.feed_layout)
         events: List[Dict[str, Any]] = ov.get("learning_events") or []
         if not events:
-            lbl_empty = QLabel("<i>No learning events recorded yet.</i>")
+            lbl_empty = QLabel("<i>No local tuning adjustments recorded yet.</i>")
             lbl_empty.setStyleSheet("opacity: 0.75; padding: 8px;")
             self.feed_layout.addWidget(lbl_empty)
         else:

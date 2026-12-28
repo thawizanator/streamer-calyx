@@ -1655,6 +1655,46 @@ class SystemTab(QWidget):
 
         layout.addWidget(grp_beta)
 
+        # Group: Adaptive Tuning (Local Preferences — embedded inside System tab, no extra sidebar tab)
+        grp_tuning = QGroupBox("🎛️ Adaptive Tuning (Local Preferences)")
+        lay_tuning = QVBoxLayout(grp_tuning)
+        lay_tuning.setSpacing(6)
+        lbl_tuning_note = QLabel(
+            "Tracks your Auto-Clip &amp; De-Orbit adjustments strictly on this PC (<code>agent_memory.db</code>) "
+            "to remember preferred thresholds. Nothing is sent to the cloud, and you can pin or reset any preference anytime."
+        )
+        lbl_tuning_note.setWordWrap(True)
+        lbl_tuning_note.setStyleSheet("font-size: 11px; opacity: 0.85;")
+        lay_tuning.addWidget(lbl_tuning_note)
+
+        self.btn_toggle_tuning = QPushButton("Show Adaptive Tuning Details ▾")
+        self.btn_toggle_tuning.setCheckable(True)
+        self.btn_toggle_tuning.setChecked(False)
+        lay_tuning.addWidget(self.btn_toggle_tuning)
+
+        from brain_tab import AgentBrainTab
+        brain_eng = getattr(self.main_win.overlay, "brain_telemetry", None)
+        if brain_eng is None:
+            from brain_telemetry import BrainTelemetry
+            brain_eng = BrainTelemetry()
+            if self.main_win.overlay is not None:
+                self.main_win.overlay.brain_telemetry = brain_eng
+        self.panel_adaptive_tuning = AgentBrainTab(self.main_win, brain_eng)
+        self.panel_adaptive_tuning.setMinimumHeight(340)
+        self.panel_adaptive_tuning.setVisible(False)
+        lay_tuning.addWidget(self.panel_adaptive_tuning)
+
+        def _toggle_tuning(checked):
+            self.panel_adaptive_tuning.setVisible(bool(checked))
+            self.btn_toggle_tuning.setText(
+                "Hide Adaptive Tuning Details ▴" if checked else "Show Adaptive Tuning Details ▾"
+            )
+            if checked:
+                self.panel_adaptive_tuning.refresh_dashboard()
+
+        self.btn_toggle_tuning.toggled.connect(_toggle_tuning)
+        layout.addWidget(grp_tuning)
+
         layout.addStretch()
 
         self.refresh_theme_labels(theme_manager.get_effective_theme(getattr(self.main_win.overlay, "theme_preference", "system")))
@@ -2197,8 +2237,7 @@ PAGE_TITLES = {
     14: "🎧  Audio Devices & Routing",
     15: "🌐  Multi-Platform Broadcast Gateway",
     16: "🧩  Plugins & Add-ons",
-    17: "❓  Help & Documentation",
-    18: "🧠  Agent Brain"
+    17: "❓  Help & Documentation"
 }
 
 SIDEBAR_CATEGORIES = [
@@ -2228,7 +2267,6 @@ SIDEBAR_CATEGORIES = [
         (16, "🧩  Plugins && Add-ons", "btn_nav_plugins"),
         (4, "⚙️  System", "btn_nav_system"),
         (12, "📑  Logs", "btn_nav_logs"),
-        (18, "🧠  Agent Brain", "btn_nav_brain"),
         (17, "❓  Help", "btn_nav_help"),
         (13, "🌸  About", "btn_nav_about"),
     ]),
@@ -2538,17 +2576,6 @@ class SettingsWindow(QWidget):
         help_lay.addWidget(lbl_help_title)
         help_lay.addWidget(lbl_help_soon)
         self.stacked_pages.addWidget(self.tab_help)              # 17
-
-        # Initialize Agent Brain Transparency Dashboard (idx 18)
-        from brain_tab import AgentBrainTab
-        brain_eng = getattr(self.overlay, "brain_telemetry", None)
-        if brain_eng is None:
-            from brain_telemetry import BrainTelemetry
-            brain_eng = BrainTelemetry()
-            if self.overlay is not None:
-                self.overlay.brain_telemetry = brain_eng
-        self.tab_brain = AgentBrainTab(self, brain_eng)
-        self.stacked_pages.addWidget(self.tab_brain)             # 18
 
         content_layout.addWidget(self.stacked_pages)
 

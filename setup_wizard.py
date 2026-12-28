@@ -1089,6 +1089,10 @@ class SetupWizardDialog(QDialog):
                 "• <b>What is collected locally (and included when you submit a bug/issue report):</b> "
                 "Windows OS &amp; architecture, connected monitor resolutions/DPI scaling, selected audio device "
                 "name &amp; sample rates, and in-app UI button/tab interactions (7-day rolling local logs).<br>"
+                "• <b>Adaptive Tuning (local only, never uploaded):</b> Calyx saves a local preference log "
+                "(<code>agent_memory.db</code>) on this PC remembering your Auto-Clip &amp; De-Orbit adjustments "
+                "so settings stay tuned to your setup. No cloud AI is used, and you can view, pin, or reset any "
+                "entry under <b>System &amp; Settings → System → Adaptive Tuning</b>.<br>"
                 "• <b>What is NEVER collected:</b> No keylogging, no audio recording storage, no passwords or "
                 "OAuth tokens logged, and no automatic cloud uploads without your explicit bug report."
             )
@@ -1188,8 +1192,8 @@ class SetupWizardDialog(QDialog):
             return
         try:
             from platform_gateway import fetch_kick_public_channel
-            info = fetch_kick_public_channel(slug)
-            if info.get("ok"):
+            ok, info = fetch_kick_public_channel(slug)
+            if ok:
                 QMessageBox.information(self, "Kick Verified", f"✅ Found Kick channel: {info.get('slug', slug)}")
             else:
                 QMessageBox.warning(self, "Kick Verify", info.get("error", "Could not verify Kick channel."))
