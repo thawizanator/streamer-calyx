@@ -1660,7 +1660,7 @@ class SystemTab(QWidget):
         lay_tuning = QVBoxLayout(grp_tuning)
         lay_tuning.setSpacing(6)
         lbl_tuning_note = QLabel(
-            "Tracks your Auto-Clip &amp; De-Orbit adjustments strictly on this PC (<code>agent_memory.db</code>) "
+            "Tracks your Auto-Clip &amp; De-Orbit adjustments strictly on this PC (<code>adaptive_tuning.db</code>) "
             "to remember preferred thresholds. Nothing is sent to the cloud, and you can pin or reset any preference anytime."
         )
         lbl_tuning_note.setWordWrap(True)

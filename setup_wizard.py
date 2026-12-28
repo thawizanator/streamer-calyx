@@ -1090,7 +1090,7 @@ class SetupWizardDialog(QDialog):
                 "Windows OS &amp; architecture, connected monitor resolutions/DPI scaling, selected audio device "
                 "name &amp; sample rates, and in-app UI button/tab interactions (7-day rolling local logs).<br>"
                 "• <b>Adaptive Tuning (local only, never uploaded):</b> Calyx saves a local preference log "
-                "(<code>agent_memory.db</code>) on this PC remembering your Auto-Clip &amp; De-Orbit adjustments "
+                "(<code>adaptive_tuning.db</code>) on this PC remembering your Auto-Clip &amp; De-Orbit adjustments "
                 "so settings stay tuned to your setup. No cloud AI is used, and you can view, pin, or reset any "
                 "entry under <b>System &amp; Settings → System → Adaptive Tuning</b>.<br>"
                 "• <b>What is NEVER collected:</b> No keylogging, no audio recording storage, no passwords or "

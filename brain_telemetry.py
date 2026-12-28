@@ -1,6 +1,6 @@
 """
 Local, thread-safe Agent Brain learning telemetry engine for Streamer Calyx.
-Stores all rules, learning events, and goal state locally in SQLite (agent_memory.db).
+Stores all rules, learning events, and goal state locally in SQLite (adaptive_tuning.db).
 """
 from __future__ import annotations
 
@@ -94,7 +94,14 @@ def default_brain_db_path(app_dir: Optional[str] = None) -> str:
         "StreamerCalyx",
     )
     os.makedirs(base, exist_ok=True)
-    return os.path.join(base, "agent_memory.db")
+    new_path = os.path.join(base, "adaptive_tuning.db")
+    old_path = os.path.join(base, "agent_memory.db")
+    if os.path.isfile(old_path) and not os.path.exists(new_path):
+        try:
+            os.replace(old_path, new_path)
+        except OSError:
+            pass
+    return new_path
 
 
 class BrainTelemetry:

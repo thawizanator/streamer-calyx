@@ -12,7 +12,7 @@ from brain_telemetry import BrainTelemetry
 class TestBrainTelemetryAndAPI(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        self.db_path = os.path.join(self._tmp.name, "agent_memory.db")
+        self.db_path = os.path.join(self._tmp.name, "adaptive_tuning.db")
         self.brain = BrainTelemetry(db_path=self.db_path)
 
     def tearDown(self):

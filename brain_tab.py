@@ -34,7 +34,7 @@ _TRIGGER_COLORS = {
 
 
 class AgentBrainTab(QWidget):
-    """Local transparency dashboard backed by BrainTelemetry (agent_memory.db)."""
+    """Local transparency dashboard backed by BrainTelemetry (adaptive_tuning.db)."""
 
     def __init__(self, main_win: Any, brain: Any, parent=None):
         super().__init__(parent)
