@@ -8,6 +8,7 @@ Provides:
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import os
@@ -995,13 +996,23 @@ class PluginManager(QObject):
                 p_dir = info["path"]
                 entry_file = os.path.join(p_dir, manifest.get("entry", "main.py"))
                 mod_name = f"calyx_ext_plugin_{plugin_id.replace('.', '_')}"
-                if p_dir not in sys.path:
+                norm_p_dir = os.path.normcase(os.path.realpath(p_dir))
+                if not any(
+                    isinstance(sp, str) and sp and os.path.normcase(os.path.realpath(sp)) == norm_p_dir
+                    for sp in sys.path
+                ):
                     sys.path.insert(0, p_dir)
+                importlib.invalidate_caches()
                 spec = importlib.util.spec_from_file_location(mod_name, entry_file)
                 if not spec or not spec.loader:
                     raise RuntimeError(f"Could not load module spec for {entry_file}")
                 mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
+                sys.modules[mod_name] = mod
+                try:
+                    spec.loader.exec_module(mod)
+                except Exception:
+                    sys.modules.pop(mod_name, None)
+                    raise
                 plugin_cls = None
                 for attr in vars(mod).values():
                     if isinstance(attr, type) and issubclass(attr, CalyxPluginBase) and attr is not CalyxPluginBase:
@@ -1042,6 +1053,65 @@ class PluginManager(QObject):
             info["api"] = None
             info["widget"] = None
             return False
+
+    @staticmethod
+    def _is_path_inside_dir(candidate_path: Any, base_norm: str) -> bool:
+        """Returns True if candidate_path resolves inside base_norm using os.path.commonpath."""
+        if not candidate_path or not isinstance(candidate_path, (str, os.PathLike)):
+            return False
+        try:
+            cand_norm = os.path.normcase(os.path.realpath(os.fspath(candidate_path)))
+            return os.path.commonpath([base_norm, cand_norm]) == base_norm
+        except (ValueError, OSError):
+            return False
+
+    def _evict_plugin_modules(self, plugin_id: str, p_dir: str) -> List[str]:
+        """Evicts ONLY modules and sys.path entries definitively belonging to plugin_id."""
+        evicted: List[str] = []
+        entry_mod_name = f"calyx_ext_plugin_{plugin_id.replace('.', '_')}"
+        if entry_mod_name in sys.modules:
+            sys.modules.pop(entry_mod_name, None)
+            evicted.append(entry_mod_name)
+
+        try:
+            norm_p_dir = os.path.normcase(os.path.realpath(p_dir))
+        except (ValueError, OSError):
+            importlib.invalidate_caches()
+            return evicted
+
+        for mname, mod in list(sys.modules.items()):
+            if mod is None:
+                continue
+            matched = self._is_path_inside_dir(getattr(mod, "__file__", None), norm_p_dir)
+            if not matched:
+                mod_path = getattr(mod, "__path__", None)
+                if mod_path and not isinstance(mod_path, (str, bytes)):
+                    try:
+                        for sub_p in mod_path:
+                            if self._is_path_inside_dir(sub_p, norm_p_dir):
+                                matched = True
+                                break
+                    except TypeError:
+                        pass
+            if matched:
+                sys.modules.pop(mname, None)
+                evicted.append(mname)
+
+        new_sys_path: List[str] = []
+        for sp in sys.path:
+            if not sp or not isinstance(sp, str):
+                new_sys_path.append(sp)
+                continue
+            try:
+                if os.path.normcase(os.path.realpath(sp)) == norm_p_dir:
+                    continue
+            except (ValueError, OSError):
+                pass
+            new_sys_path.append(sp)
+        sys.path[:] = new_sys_path
+
+        importlib.invalidate_caches()
+        return evicted
 
     def unload_plugin(self, plugin_id: str):
         info = self._registry.get(plugin_id)
@@ -1086,6 +1156,11 @@ class PluginManager(QObject):
         info["instance"] = None
         info["api"] = None
         info["widget"] = None
+
+        if not info.get("builtin") and info.get("path"):
+            evicted = self._evict_plugin_modules(plugin_id, info["path"])
+            if evicted:
+                log_debug("PLUGIN", f"Evicted {len(evicted)} cached module(s) for '{plugin_id}' on unload.")
 
     def set_plugin_enabled(self, plugin_id: str, enabled: bool):
         info = self._registry.get(plugin_id)
