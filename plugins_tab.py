@@ -483,7 +483,7 @@ class PluginsTab(QWidget):
 
             if not p["builtin"]:
                 btn_rm = QPushButton("Uninstall")
-                btn_rm.clicked.connect(lambda _=False, pid=p["id"]: self.manager.uninstall_plugin(pid))
+                btn_rm.clicked.connect(lambda _=False, item=p: self._on_uninstall_plugin(item))
                 btn_row.addWidget(btn_rm)
 
             btn_row.addStretch()
@@ -688,6 +688,20 @@ class PluginsTab(QWidget):
 
         worker.finished_download.connect(_done)
         worker.start()
+
+    def _on_uninstall_plugin(self, plugin_info: Dict[str, Any]):
+        pid = plugin_info.get("id", "")
+        pname = plugin_info.get("name", pid)
+        ans = QMessageBox.question(
+            self,
+            "Confirm Plugin Uninstall",
+            f"Are you sure you want to uninstall <b>{pname}</b>?\n\n"
+            "This will remove the plugin and its local files.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            self.manager.uninstall_plugin(pid)
 
     def _open_plugin_page(self, plugin_id: str):
         if hasattr(self.main_win, "focus_plugin_page"):
