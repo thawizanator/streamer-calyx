@@ -88,9 +88,9 @@ class AutoClipEngine(QObject):
         os.makedirs(self.app_dir, exist_ok=True)
         self.logs_dir = os.path.join(self.app_dir, "clip_logs")
         os.makedirs(self.logs_dir, exist_ok=True)
-        self.log_file_path = os.path.join(
-            self.logs_dir, f"stream_clips_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.txt"
-        )
+        _init_stamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+        _init_dir = os.path.join(self.logs_dir, f"session_{_init_stamp}")
+        self.log_file_path = os.path.join(_init_dir, f"stream_clips_{_init_stamp}.txt")
         self.session_json_path = os.path.splitext(self.log_file_path)[0] + ".json"
         self.history_file_path = os.path.join(self.app_dir, "reaction_history.json")
 
@@ -1035,6 +1035,7 @@ class AutoClipEngine(QObject):
     def _log_clip_to_file(self, line: str):
         """Appends a clip entry with timestamp and 40/20 window to cooldown_clips.txt."""
         try:
+            os.makedirs(os.path.dirname(self.log_file_path), exist_ok=True)
             today_str = datetime.now().strftime("%Y-%m-%d")
             needs_header = not os.path.exists(self.log_file_path) or os.path.getsize(self.log_file_path) == 0
             with open(self.log_file_path, "a", encoding="utf-8") as f:
