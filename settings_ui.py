@@ -2197,7 +2197,8 @@ PAGE_TITLES = {
     14: "🎧  Audio Devices & Routing",
     15: "🌐  Multi-Platform Broadcast Gateway",
     16: "🧩  Plugins & Add-ons",
-    17: "❓  Help & Documentation"
+    17: "❓  Help & Documentation",
+    18: "🧠  Agent Brain"
 }
 
 SIDEBAR_CATEGORIES = [
@@ -2227,6 +2228,7 @@ SIDEBAR_CATEGORIES = [
         (16, "🧩  Plugins && Add-ons", "btn_nav_plugins"),
         (4, "⚙️  System", "btn_nav_system"),
         (12, "📑  Logs", "btn_nav_logs"),
+        (18, "🧠  Agent Brain", "btn_nav_brain"),
         (17, "❓  Help", "btn_nav_help"),
         (13, "🌸  About", "btn_nav_about"),
     ]),
@@ -2536,6 +2538,17 @@ class SettingsWindow(QWidget):
         help_lay.addWidget(lbl_help_title)
         help_lay.addWidget(lbl_help_soon)
         self.stacked_pages.addWidget(self.tab_help)              # 17
+
+        # Initialize Agent Brain Transparency Dashboard (idx 18)
+        from brain_tab import AgentBrainTab
+        brain_eng = getattr(self.overlay, "brain_telemetry", None)
+        if brain_eng is None:
+            from brain_telemetry import BrainTelemetry
+            brain_eng = BrainTelemetry()
+            if self.overlay is not None:
+                self.overlay.brain_telemetry = brain_eng
+        self.tab_brain = AgentBrainTab(self, brain_eng)
+        self.stacked_pages.addWidget(self.tab_brain)             # 18
 
         content_layout.addWidget(self.stacked_pages)
 

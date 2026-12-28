@@ -598,6 +598,16 @@ class RedBorderOverlay(QMainWindow):
         self.input_manager.trigger_action.connect(self._handle_input_action)
         self.load_settings()
         self.apply_log_storage_settings(save=False)
+
+        # Local-only Agent Brain learning telemetry DB + loopback REST API (127.0.0.1)
+        try:
+            from brain_telemetry import BrainTelemetry
+            from brain_api import BrainAPIServer
+            self.brain_telemetry = BrainTelemetry(app_dir=self.app_dir)
+            self.brain_api_server = BrainAPIServer(self.brain_telemetry, host="127.0.0.1", port=17899)
+            self.brain_api_server.start()
+        except Exception as e:
+            log_debug("BRAIN", f"Agent Brain init skipped: {e}")
         if self.twitch_token and self.twitch_user_id and getattr(self, "role_profile", "streamer") != "content_creator":
             QTimer.singleShot(1500, self.start_twitch_eventsub)
 
@@ -2004,6 +2014,13 @@ class RedBorderOverlay(QMainWindow):
                         self.settings_window.tab_director.soundboard_lan_server.stop()
                 except Exception:
                     pass
+        if getattr(self, "brain_api_server", None):
+            try:
+                self.brain_api_server.stop()
+            except Exception:
+                pass
+        if hasattr(self, "settings_window") and self.settings_window and hasattr(self.settings_window, "tab_director") and self.settings_window.tab_director:
+            if True:
                 if getattr(self.settings_window.tab_director, "panel_window", None):
                     try:
                         self.settings_window.tab_director.panel_window.close()

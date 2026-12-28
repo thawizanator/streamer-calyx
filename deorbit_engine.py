@@ -282,6 +282,22 @@ class DeOrbitSequenceEngine(QObject):
 
         self.deorbit_aborted.emit()
 
+        # Non-blocking Agent Brain feedback hook
+        try:
+            bt = getattr(self.overlay, "brain_telemetry", None) if self.overlay else None
+            if bt and hasattr(bt, "record_learning_event"):
+                bt.record_learning_event(
+                    trigger_type="USER_OVERRIDE",
+                    category="Broadcast",
+                    rule_key="deorbit.countdown_seconds",
+                    observation=f"User aborted De-Orbit with {self.remaining_seconds}s remaining.",
+                    lesson_learned="Consider lengthening the De-Orbit countdown window for more safety buffer.",
+                    confidence_delta=-0.03,
+                    impact_delta=-1.0,
+                )
+        except Exception:
+            pass
+
     def export_settings(self) -> dict:
         return {
             "countdown_seconds": self.countdown_seconds,
