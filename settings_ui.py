@@ -7,7 +7,7 @@ import urllib.request
 import urllib.parse
 from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QComboBox, QPushButton, QSlider, QColorDialog, 
+                             QComboBox, QPushButton, QSlider, QSpinBox, QColorDialog, 
                              QMessageBox, QLineEdit, QCheckBox, 
                              QGroupBox, QProgressBar, QButtonGroup, 
                              QStackedWidget, QFrame, QScrollArea, QSizePolicy, QMenu, QFileDialog)
